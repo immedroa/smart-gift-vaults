@@ -40,7 +40,7 @@ export function LandingHeroActions() {
           {creating ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              Deploying live vault on Stellar Testnet (60 XLM)…
+              Deploying live vault on Stellar Testnet (480 XLM)…
             </>
           ) : (
             <>

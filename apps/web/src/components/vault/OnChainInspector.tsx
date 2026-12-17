@@ -279,7 +279,7 @@ export function OnChainInspector({
               firstUnclaimedUnlockedDay !== null &&
               void runSimulatedAttack(
                 "limit",
-                "Exceed Daily Limit (50 XLM)",
+                "Exceed Daily Limit (200 XLM)",
                 firstUnclaimedUnlockedDay,
                 "luxury"
               )
@@ -287,7 +287,7 @@ export function OnChainInspector({
             className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/80 px-3.5 py-2.5 text-left text-xs transition hover:border-rose-500/40 disabled:opacity-45"
           >
             <span className="font-medium text-stone-200">
-              2. Exceed daily limit (50 XLM)
+              2. Exceed daily limit (200 XLM)
             </span>
             <span className="font-mono text-[11px] text-rose-300">
               {runningAttack === "limit"

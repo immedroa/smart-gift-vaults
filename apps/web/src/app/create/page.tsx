@@ -34,8 +34,12 @@ export default function CreateVaultPage() {
 
   const [merchants, setMerchants] = useState<PublicMerchant[]>([]);
   const [selectedSlugs, setSelectedSlugs] = useState<string[]>([
-    "coffee",
     "poem",
+    "ai-credits",
+    "depin-data",
+    "coffee",
+    "dessert",
+    "streaming",
     "luxury",
   ]);
 
@@ -47,8 +51,8 @@ export default function CreateVaultPage() {
     "Specialty coffee, handwritten romantic notes, and thoughtful daily surprises."
   );
   const [totalDays, setTotalDays] = useState(12);
-  const [dailyLimitXlm, setDailyLimitXlm] = useState("5");
-  const [initialDepositXlm, setInitialDepositXlm] = useState("60");
+  const [dailyLimitXlm, setDailyLimitXlm] = useState("40");
+  const [initialDepositXlm, setInitialDepositXlm] = useState("480");
 
   const [submitting, setSubmitting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -89,9 +93,13 @@ export default function CreateVaultPage() {
         throw new Error("Connect your Stellar wallet to sign this transaction.");
       }
 
-      const whitelist = merchants
-        .filter((m) => selectedSlugs.includes(m.slug))
-        .map((m) => m.address);
+      const whitelist = Array.from(
+        new Set(
+          merchants
+            .filter((m) => selectedSlugs.includes(m.slug))
+            .map((m) => m.address)
+        )
+      );
 
       setStatusMsg("1/3 · Simulating create_vault on Soroban Testnet…");
       const prepRes = await fetch("/api/vaults/prepare-create", {
@@ -145,7 +153,7 @@ export default function CreateVaultPage() {
   async function handleDemoFallback() {
     setError(null);
     setSubmitting(true);
-    setStatusMsg("Creating sponsored demo vault on Testnet (60 XLM)…");
+    setStatusMsg("Creating sponsored demo vault on Testnet (480 XLM)…");
     try {
       const res = await fetch("/api/demo/create-vault", { method: "POST" });
       const data = await res.json();

@@ -10,11 +10,11 @@ Built for **Stellar Hacks: Full Orbit**, Smart Gift Vaults lets a giver lock XLM
 
 > **Live Vercel App:** https://smart-gift-vaults.vercel.app/
 
-1. **Launch a fresh Testnet vault (1 click):** Open [https://smart-gift-vaults.vercel.app/](https://smart-gift-vaults.vercel.app/) and click **"Try Demo Mode (Judges — 1-Click on Testnet)"**. A server-side sponsor deploys a live 60 XLM vault on Stellar Testnet (with Days 1–3 unlocked and Days 4–12 time-locked) and redirects you to `/vault/[id]`.
+1. **Launch a fresh Testnet vault (1 click):** Open [https://smart-gift-vaults.vercel.app/](https://smart-gift-vaults.vercel.app/) and click **"Try Demo Mode (Judges — 1-Click on Testnet)"**. A server-side sponsor deploys a live 480 XLM vault on Stellar Testnet (12 days × 40 XLM daily limit, with Days 1–3 unlocked and Days 4–12 time-locked) and redirects you to `/vault/[id]`.
 2. **Unlock a day via AI Agent + HTTP 402:** On any **Available** day card, click **"Open Surprise with AI Agent"**. Watch the live 4-step pipeline (`AI Agent selects` → `HTTP 402 + request_id` → `Soroban settles XLM` → `RPC verification & delivery`) and inspect the resulting transaction on Stellar.expert.
 3. **Attack the vault in the On-Chain Inspector:** In the right-hand **On-Chain Inspector**, trigger all 5 live Soroban policy checks against Testnet:
    - **Open future day** → `Error(Contract, #5) DayLocked`
-   - **Exceed daily limit (50 XLM)** → `Error(Contract, #8) ExceedsDailyLimit`
+   - **Exceed daily limit (200 XLM)** → `Error(Contract, #8) ExceedsDailyLimit`
    - **Unapproved merchant** → `Error(Contract, #10) MerchantNotWhitelisted`
    - **Re-claim opened day** → `Error(Contract, #6) DayAlreadyClaimed`
    - **Replay attack (`request_id`)** → `HTTP 409 RequestAlreadyUsed` + Soroban `#11 RequestAlreadyUsed`

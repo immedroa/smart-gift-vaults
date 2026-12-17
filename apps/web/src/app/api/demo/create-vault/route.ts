@@ -18,14 +18,14 @@ export async function POST() {
     // Set start_timestamp 2 days in the past so day_index 0, 1, and 2 are immediately unlocked,
     // while day_index 3..11 enforce DayLocked on-chain.
     const startTimestamp = Math.floor(Date.now() / 1000) - 2 * SECONDS_PER_DAY;
-    const initialDepositStroops = xlmToStroops("60");
+    const initialDepositStroops = xlmToStroops("480");
 
     const result = await createVaultOnChain({
       owner: config.sponsorPublicKey,
       agent: config.agentPublicKey,
       token: config.xlmSacId,
       initialDepositStroops,
-      dailyLimitStroops: xlmToStroops("5"),
+      dailyLimitStroops: xlmToStroops("40"),
       totalDays: 12,
       startTimestamp,
       // Deliberately omit merchantAddresses.shady to enforce whitelist on-chain

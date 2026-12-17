@@ -1,5 +1,9 @@
 import { GoogleGenAI } from "@google/genai";
-import { MerchantSlug } from "@/lib/merchants/catalog";
+import {
+  ALL_MERCHANT_SLUGS,
+  CURATABLE_MERCHANT_SLUGS,
+  MerchantSlug,
+} from "@/lib/merchants/catalog";
 
 export interface CuratorDecision {
   slug: MerchantSlug;
@@ -7,7 +11,8 @@ export interface CuratorDecision {
   decidedBy: "forced" | "gemini" | "deterministic";
 }
 
-const VALID_SLUGS = new Set<string>(["coffee", "poem", "luxury", "shady"]);
+const VALID_SLUGS = new Set<string>(ALL_MERCHANT_SLUGS);
+const CURATABLE_SET = new Set<string>(CURATABLE_MERCHANT_SLUGS);
 
 export async function chooseMerchant(input: {
   recipientName?: string;
@@ -42,17 +47,23 @@ export async function chooseMerchant(input: {
       const ai = new GoogleGenAI({ apiKey });
       const historyNote =
         previousSlugs.length > 0
-          ? `Merchants already unlocked in previous days of this vault (in order): [${previousSlugs.join(", ")}]. Most recent: "${lastSlug}". IMPORTANT: Vary surprises across days—do NOT repeat "${lastSlug}" back-to-back since the other whitelisted merchant fits within the daily limit.`
+          ? `Merchants already unlocked in previous days of this vault (in order): [${previousSlugs.join(", ")}]. Most recent: "${lastSlug}". IMPORTANT: Vary surprises across days—do NOT repeat "${lastSlug}" back-to-back and prefer unused merchants from the list.`
           : `No previous days have been unlocked in this vault yet.`;
 
       const prompt = [
         `You are the AI Gift Curator for Smart Gift Vaults.`,
-        `Choose EXACTLY one of these two whitelisted merchants within the daily limit for ${recipient}: "coffee" (Specialty Coffee, 3 XLM) or "poem" (AI Love Letter & Poem, 4 XLM).`,
+        `Choose EXACTLY one of these 6 whitelisted merchants within the 40 XLM daily limit for ${recipient}:`,
+        `"poem" (AI Love Letter & Custom Card, 5 XLM),`,
+        `"ai-credits" (AI Compute Token Pack, 12 XLM),`,
+        `"depin-data" (DePIN 1GB eSIM / Storage Pass, 16 XLM),`,
+        `"coffee" (Specialty Coffee Voucher, 28 XLM),`,
+        `"dessert" (Artisan Dessert Voucher, 32 XLM),`,
+        `"streaming" (Digital Movie Rental / Indie Pass, 40 XLM).`,
         prefs
           ? `Recipient preferences: "${prefs}".`
           : `No specific preferences provided.`,
         historyNote,
-        `Respond ONLY with valid JSON in this exact format: {"slug":"coffee"|"poem","reasoning":"short concise reason in natural English"}`,
+        `Respond ONLY with valid JSON in this exact format: {"slug":"poem"|"ai-credits"|"depin-data"|"coffee"|"dessert"|"streaming","reasoning":"short concise reason in natural English"}`,
       ].join(" ");
 
       const response = await ai.models.generateContent({
@@ -66,9 +77,9 @@ export async function chooseMerchant(input: {
           slug?: string;
           reasoning?: string;
         };
-        if (parsed.slug === "coffee" || parsed.slug === "poem") {
+        if (parsed.slug && CURATABLE_SET.has(parsed.slug)) {
           return {
-            slug: parsed.slug,
+            slug: parsed.slug as MerchantSlug,
             reasoning:
               parsed.reasoning?.trim() ||
               `Selected ${parsed.slug} based on ${recipient}'s preferences.`,
@@ -87,41 +98,24 @@ export async function chooseMerchant(input: {
     }
   }
 
-  // Deterministic fallback with back-to-back variety
-  if (lastSlug === "poem") {
+  // Deterministic fallback: prefer an unused merchant, never repeat lastSlug back-to-back
+  const used = new Set(previousSlugs);
+  const nextUnused = CURATABLE_MERCHANT_SLUGS.find(
+    (s) => !used.has(s) && s !== lastSlug
+  );
+  if (nextUnused) {
     return {
-      slug: "coffee",
-      reasoning: `Selected Specialty Coffee (3 XLM) to vary today's surprise after a previous AI Love Letter & Poem for ${recipient}.`,
-      decidedBy: "deterministic",
-    };
-  }
-  if (lastSlug === "coffee") {
-    return {
-      slug: "poem",
-      reasoning: `Selected AI Love Letter & Poem (4 XLM) to vary today's surprise after a previous Specialty Coffee for ${recipient}.`,
-      decidedBy: "deterministic",
-    };
-  }
-
-  const lower = prefs.toLowerCase();
-  if (
-    lower.includes("poem") ||
-    lower.includes("letter") ||
-    lower.includes("note") ||
-    lower.includes("romantic") ||
-    lower.includes("poema") ||
-    lower.includes("carta")
-  ) {
-    return {
-      slug: "poem",
-      reasoning: `Selected AI Love Letter & Poem (4 XLM) because ${recipient}'s preferences highlight heartfelt written surprises.`,
+      slug: nextUnused,
+      reasoning: `Selected ${nextUnused} to give ${recipient} a fresh, varied surprise within the daily vault limit.`,
       decidedBy: "deterministic",
     };
   }
 
+  const alternate =
+    CURATABLE_MERCHANT_SLUGS.find((s) => s !== lastSlug) ?? "coffee";
   return {
-    slug: "coffee",
-    reasoning: `Selected Specialty Coffee (3 XLM) as a warm, thoughtful daily treat well within the daily vault limit for ${recipient}.`,
+    slug: alternate,
+    reasoning: `Selected ${alternate} to vary today's surprise for ${recipient} within the daily limit.`,
     decidedBy: "deterministic",
   };
 }

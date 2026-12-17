@@ -1,13 +1,11 @@
 import { NextResponse } from "next/server";
-import { getMerchantBySlug, type MerchantSlug } from "@/lib/merchants/catalog";
+import { ALL_MERCHANT_SLUGS, getMerchantBySlug } from "@/lib/merchants/catalog";
 import { getPublicContractInfo } from "@/lib/stellar";
 
 export async function GET() {
   try {
     const info = getPublicContractInfo();
-    const slugs: MerchantSlug[] = ["coffee", "poem", "luxury", "shady"];
-    const merchants = slugs
-      .map((s) => getMerchantBySlug(s))
+    const merchants = ALL_MERCHANT_SLUGS.map((s) => getMerchantBySlug(s))
       .filter(Boolean)
       .map((m) => ({
         slug: m!.slug,

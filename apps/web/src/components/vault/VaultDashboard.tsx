@@ -42,7 +42,16 @@ export function VaultDashboard({ vaultId }: { vaultId: number }) {
     "calendar"
   );
   const [selectedChoice, setSelectedChoice] = useState<
-    Record<number, "auto" | "coffee" | "poem">
+    Record<
+      number,
+      | "auto"
+      | "poem"
+      | "ai-credits"
+      | "depin-data"
+      | "coffee"
+      | "dessert"
+      | "streaming"
+    >
   >({});
   const [openingDay, setOpeningDay] = useState<number | null>(null);
   const [openStep, setOpenStep] = useState<number>(0);
@@ -492,16 +501,34 @@ export function VaultDashboard({ vaultId }: { vaultId: number }) {
                             ...prev,
                             [dayIndex]: e.target.value as
                               | "auto"
+                              | "poem"
+                              | "ai-credits"
+                              | "depin-data"
                               | "coffee"
-                              | "poem",
+                              | "dessert"
+                              | "streaming",
                           }))
                         }
                         className="mt-3 w-full rounded-xl border border-stone-700 bg-stone-950/90 px-3 py-2 text-xs text-stone-200 outline-none focus:border-amber-500/60"
                       >
                         <option value="auto">Let AI Agent Choose</option>
-                        <option value="coffee">Specialty Coffee (3 XLM)</option>
                         <option value="poem">
-                          AI Love Letter &amp; Poem (4 XLM)
+                          AI Love Letter &amp; Card (5 XLM)
+                        </option>
+                        <option value="ai-credits">
+                          AI Compute Token Pack (12 XLM)
+                        </option>
+                        <option value="depin-data">
+                          DePIN 1GB eSIM / Storage (16 XLM)
+                        </option>
+                        <option value="coffee">
+                          Specialty Coffee Voucher (28 XLM)
+                        </option>
+                        <option value="dessert">
+                          Artisan Dessert Voucher (32 XLM)
+                        </option>
+                        <option value="streaming">
+                          Digital Movie / Indie Pass (40 XLM)
                         </option>
                       </select>
                     </div>

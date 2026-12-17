@@ -1,7 +1,30 @@
 import { GoogleGenAI } from "@google/genai";
 import { getStellarConfig, stroopsToXlm, xlmToStroops } from "@/lib/stellar";
 
-export type MerchantSlug = "coffee" | "poem" | "luxury" | "shady";
+export type MerchantSlug =
+  | "poem"
+  | "ai-credits"
+  | "depin-data"
+  | "coffee"
+  | "dessert"
+  | "streaming"
+  | "luxury"
+  | "shady";
+
+export const CURATABLE_MERCHANT_SLUGS: MerchantSlug[] = [
+  "poem",
+  "ai-credits",
+  "depin-data",
+  "coffee",
+  "dessert",
+  "streaming",
+];
+
+export const ALL_MERCHANT_SLUGS: MerchantSlug[] = [
+  ...CURATABLE_MERCHANT_SLUGS,
+  "luxury",
+  "shady",
+];
 
 export interface MerchantDefinition {
   slug: MerchantSlug;
@@ -16,30 +39,67 @@ export interface MerchantDefinition {
 export function getMerchantBySlug(slug: string): MerchantDefinition | null {
   const cfg = getStellarConfig();
   const catalog: Record<MerchantSlug, MerchantDefinition> = {
-    coffee: {
-      slug: "coffee",
-      name: "Specialty Coffee",
-      description: "Verifiable digital voucher for two artisan coffees",
-      amountXlm: "3",
-      amountStroops: xlmToStroops("3"),
+    poem: {
+      slug: "poem",
+      name: "AI Love Letter & Custom Card",
+      description: "Personalized romantic letter or poem crafted by AI (~$0.60)",
+      amountXlm: "5",
+      amountStroops: xlmToStroops("5"),
+      address: cfg.merchantAddresses.poem,
+      whitelistedInDemo: true,
+    },
+    "ai-credits": {
+      slug: "ai-credits",
+      name: "AI Compute Token Pack",
+      description: "1M LLM tokens voucher for AI apps (~$1.50)",
+      amountXlm: "12",
+      amountStroops: xlmToStroops("12"),
+      address: cfg.merchantAddresses.poem,
+      whitelistedInDemo: true,
+    },
+    "depin-data": {
+      slug: "depin-data",
+      name: "DePIN 1GB eSIM / Storage Pass",
+      description: "Decentralized 1GB eSIM or storage pass (~$2.00)",
+      amountXlm: "16",
+      amountStroops: xlmToStroops("16"),
       address: cfg.merchantAddresses.coffee,
       whitelistedInDemo: true,
     },
-    poem: {
-      slug: "poem",
-      name: "AI Love Letter & Poem",
-      description: "Personalized romantic letter or poem crafted by AI",
-      amountXlm: "4",
-      amountStroops: xlmToStroops("4"),
+    coffee: {
+      slug: "coffee",
+      name: "Specialty Coffee Voucher",
+      description: "Verifiable voucher for 1 artisan espresso or latte (~$3.50)",
+      amountXlm: "28",
+      amountStroops: xlmToStroops("28"),
+      address: cfg.merchantAddresses.coffee,
+      whitelistedInDemo: true,
+    },
+    dessert: {
+      slug: "dessert",
+      name: "Artisan Dessert Voucher",
+      description: "Verifiable patisserie or gelato treat voucher (~$4.00)",
+      amountXlm: "32",
+      amountStroops: xlmToStroops("32"),
+      address: cfg.merchantAddresses.coffee,
+      whitelistedInDemo: true,
+    },
+    streaming: {
+      slug: "streaming",
+      name: "Digital Movie Rental / Indie Pass",
+      description: "1-month indie film pass or digital movie rental (~$5.00)",
+      amountXlm: "40",
+      amountStroops: xlmToStroops("40"),
       address: cfg.merchantAddresses.poem,
       whitelistedInDemo: true,
     },
     luxury: {
       slug: "luxury",
       name: "VIP Luxury Gift",
-      description: "High-ticket experience (exceeds the 5 XLM demo daily limit)",
-      amountXlm: "50",
-      amountStroops: xlmToStroops("50"),
+      description:
+        "High-ticket experience (200 XLM — exceeds the 40 XLM demo daily limit)",
+      amountXlm: "200",
+      amountStroops: xlmToStroops("200"),
       address: cfg.merchantAddresses.luxury,
       whitelistedInDemo: true,
     },
@@ -47,8 +107,8 @@ export function getMerchantBySlug(slug: string): MerchantDefinition | null {
       slug: "shady",
       name: "Unverified Shady Shop",
       description: "Unauthorized merchant NOT included in the vault whitelist",
-      amountXlm: "2",
-      amountStroops: xlmToStroops("2"),
+      amountXlm: "10",
+      amountStroops: xlmToStroops("10"),
       address: cfg.merchantAddresses.shady,
       whitelistedInDemo: false,
     },
@@ -61,7 +121,7 @@ export function getMerchantBySlug(slug: string): MerchantDefinition | null {
 }
 
 export interface GeneratedSurprise {
-  type: "coffee_voucher" | "poem_letter" | "generic_receipt";
+  type: "coffee_voucher" | "poem_letter" | "digital_voucher" | "generic_receipt";
   title: string;
   content: string;
   voucherCode?: string;
@@ -77,14 +137,59 @@ export async function generateMerchantSurprise(input: {
   preferences?: string;
 }): Promise<GeneratedSurprise> {
   const recipient = input.recipientName?.trim() || "my favorite person";
+  const shortCode = input.requestId.slice(0, 8).toUpperCase();
+  const settledXlm = stroopsToXlm(input.merchant.amountStroops);
 
   if (input.merchant.slug === "coffee") {
-    const shortCode = input.requestId.slice(0, 8).toUpperCase();
     const voucherCode = `STELLAR-CAFE-D${input.dayIndex + 1}-${shortCode}`;
     return {
       type: "coffee_voucher",
       title: `Specialty Coffee Voucher — Day ${input.dayIndex + 1}`,
-      content: `Verifiable voucher for ${recipient}: 2x artisan espressos or pour-overs at Specialty Coffee (${stroopsToXlm(input.merchant.amountStroops)} XLM settled on-chain).`,
+      content: `Verifiable voucher for ${recipient}: 1 artisan espresso or latte at Specialty Coffee (${settledXlm} XLM settled on-chain).`,
+      voucherCode,
+      generatedBy: "deterministic",
+    };
+  }
+
+  if (input.merchant.slug === "ai-credits") {
+    const voucherCode = `STELLAR-AI-D${input.dayIndex + 1}-${shortCode}`;
+    return {
+      type: "digital_voucher",
+      title: `AI Compute Token Pack (1M Tokens) — Day ${input.dayIndex + 1}`,
+      content: `Redeemable 1M LLM token pack for ${recipient} (${settledXlm} XLM settled on-chain).`,
+      voucherCode,
+      generatedBy: "deterministic",
+    };
+  }
+
+  if (input.merchant.slug === "depin-data") {
+    const voucherCode = `STELLAR-DEPIN-D${input.dayIndex + 1}-${shortCode}`;
+    return {
+      type: "digital_voucher",
+      title: `DePIN 1GB eSIM / Storage Pass — Day ${input.dayIndex + 1}`,
+      content: `Decentralized 1GB travel eSIM & encrypted storage pass for ${recipient} (${settledXlm} XLM settled on-chain).`,
+      voucherCode,
+      generatedBy: "deterministic",
+    };
+  }
+
+  if (input.merchant.slug === "dessert") {
+    const voucherCode = `STELLAR-DESSERT-D${input.dayIndex + 1}-${shortCode}`;
+    return {
+      type: "digital_voucher",
+      title: `Artisan Dessert Voucher — Day ${input.dayIndex + 1}`,
+      content: `Verifiable artisan pastry or gelato voucher for ${recipient} (${settledXlm} XLM settled on-chain).`,
+      voucherCode,
+      generatedBy: "deterministic",
+    };
+  }
+
+  if (input.merchant.slug === "streaming") {
+    const voucherCode = `STELLAR-STREAM-D${input.dayIndex + 1}-${shortCode}`;
+    return {
+      type: "digital_voucher",
+      title: `Digital Movie Rental / Indie Pass — Day ${input.dayIndex + 1}`,
+      content: `1-month indie cinema pass & movie night voucher for ${recipient} (${settledXlm} XLM settled on-chain).`,
       voucherCode,
       generatedBy: "deterministic",
     };
@@ -120,7 +225,7 @@ export async function generateMerchantSurprise(input: {
         if (text) {
           return {
             type: "poem_letter",
-            title: `Love Letter for ${recipient} — Day ${input.dayIndex + 1}`,
+            title: `AI Love Letter & Custom Card for ${recipient} — Day ${input.dayIndex + 1}`,
             content: text,
             generatedBy: "gemini",
           };
@@ -138,7 +243,7 @@ export async function generateMerchantSurprise(input: {
 
     return {
       type: "poem_letter",
-      title: `Love Letter for ${recipient} — Day ${input.dayIndex + 1}`,
+      title: `AI Love Letter & Custom Card for ${recipient} — Day ${input.dayIndex + 1}`,
       content: `Dear ${recipient},\nAnother day opens in our vault—quiet mornings, shared laughter, and small promises kept. Every moment with you is worth far more than anything locked on-chain.`,
       generatedBy: "deterministic",
     };
