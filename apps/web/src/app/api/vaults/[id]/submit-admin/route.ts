@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  assertTxTargetsContract,
   getExplorerTxUrl,
   getVaultOnChain,
   submitSignedTxXdr,
@@ -32,6 +33,8 @@ export async function POST(
         { status: 400 }
       );
     }
+
+    assertTxTargetsContract(body.signedXdr);
 
     const result = await submitSignedTxXdr(body.signedXdr);
     const vault = await getVaultOnChain(vaultId);

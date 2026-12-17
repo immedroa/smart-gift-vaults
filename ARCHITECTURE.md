@@ -53,24 +53,26 @@ While the underlying architecture is general-purpose (birthdays, anniversaries, 
 The standard Stellar x402 facilitator validates direct `transfer` invocations. In Smart Gift Vaults, funds are **held inside the vault contract** and released exclusively through `unlock_day_and_pay`, which enforces time locks, daily caps, bitmask uniqueness, and merchant whitelists atomically before calling the XLM SAC `transfer`.
 
 Our HTTP 402 adapter (`POST /api/merchants/[slug]`) implements a two-step verifiable flow:
-1. **Challenge (no payment headers):** Generates a 32-byte hex `request_id` with a 10-minute TTL, stores it as `pending`, and returns `HTTP 402 Payment Required` with `{ protocol: "x402-soroban-vault", network, contractId, asset, merchantAddress, amountStroops, requestId, expiresAt, vaultId, dayIndex }`.
+1. **Challenge (no payment headers):** Generates a 32-byte hex `request_id` with a 10-minute TTL, stores it as `pending`, and returns `HTTP 402 Payment Required` with both a standard `PAYMENT-REQUIRED` header (base64-encoded JSON) and JSON body `{ protocol: "x402-soroban-vault", network: "stellar:testnet", contractId, asset, merchantAddress, amountStroops, requestId, expiresAt, vaultId, dayIndex }`.
 2. **Verification & Fulfillment (`X-Payment-Tx-Hash` + `X-Request-Id`):**
    - Checks that `request_id` exists, has not expired, and is still `pending` (returns `409 Conflict` on replay).
    - Queries `server.getTransaction(txHash)` on Stellar Testnet RPC and verifies:
      1. Transaction status is `SUCCESS`.
      2. A `DayUnlocked` event was emitted by our exact `GIFT_VAULT_CONTRACT_ID`.
-     3. Event fields match `vault_id`, `day_index`, `merchant`, `amount`, and `request_id`.
-   - Atomically marks `request_id` as `consumed` in Supabase (or in-memory store) and delivers the surprise payload.
+     3. Event fields match `vault_id`, `day_index`, `token === XLM_SAC_ID`, `merchant`, `amount`, and `request_id`, and `getVaultOnChain(vaultId).token === XLM_SAC_ID`.
+   - Atomically marks `request_id` as `consumed` in Supabase (or in-memory store) and delivers the surprise payload with a standard `PAYMENT-RESPONSE` header.
 
 ---
 
 ## 4. Layer Breakdown
 
 ### Layer 1: Soroban Smart Contract (`contracts/gift-vault`)
-- **Storage & TTL:** Uses `env.storage().persistent()` for `DataKey::Vault(u64)` and `DataKey::UsedRequest(u64, BytesN<32>)`, extending both instance and persistent TTLs on every state mutation and read.
-- **Time Enforcement:** Uses `env.ledger().timestamp()` (`SECONDS_PER_DAY = 86_400`).
-- **Bitmask:** `u32` `claimed_mask` with `1 <= total_days <= 32`.
+- **Storage & TTL:** Uses `env.storage().persistent()` for `DataKey::Vault(u64)` and `DataKey::UsedRequest(u64, BytesN<32>)`, extending both instance and persistent TTLs (`30d` threshold / `120d` bump-to, exceeding `MAX_DAYS = 32`) strictly on state-mutating write paths (read-only getters `get_vault` and `is_day_claimed` perform zero TTL writes).
+- **Time Enforcement:** Uses `env.ledger().timestamp()` (`SECONDS_PER_DAY = 86_400`) with checked subtraction.
+- **Bitmask & Bounds:** `u32` `claimed_mask` with `1 <= total_days <= 32`, `MAX_WHITELIST_LEN = 32`, and explicit `checked_add`/`checked_sub` returning `VaultError::ArithmeticOverflow` / `InsufficientBalance`.
 - **Checks-Effects-Interactions (CEI):** Updates `remaining_balance`, `claimed_mask`, and `UsedRequest` before invoking `token::Client::new(&env, &vault.token).transfer(...)`.
+- **Events:** `DayUnlocked` includes `token: Address` alongside `vault_id`, `day_index`, `merchant`, `amount`, `request_id`, and `remaining_balance`; `update_whitelist` emits `WhitelistUpdated`.
+- **Multi-Tenant Ownership vs. OpenZeppelin Singleton Modules:** Because `gift-vault` is a multi-tenant vault registry where each `vault_id` has its own independent `owner`, `agent`, `paused` flag, and `whitelist`, OpenZeppelin's singleton `Ownable` / `Pausable` contract mixins do not fit per-vault isolation; instead, each entry point enforces `require_auth()` against the stored per-vault authority.
 - **No Backdoors:** Zero `demo_mode` or admin bypasses.
 
 #### `VaultError` Codes
@@ -87,6 +89,7 @@ Our HTTP 402 adapter (`POST /api/merchants/[slug]`) implements a two-step verifi
 | `#9` | `InsufficientBalance` | `amount > vault.remaining_balance` |
 | `#10` | `MerchantNotWhitelisted` | Merchant address is not in `vault.whitelist` |
 | `#11` | `RequestAlreadyUsed` | `UsedRequest(vault_id, request_id)` already exists |
+| `#12` | `ArithmeticOverflow` | Checked counter arithmetic overflow |
 
 ### Layer 2: Typed Soroban Client (`apps/web/src/lib/stellar/`)
 - Built on `@stellar/stellar-sdk@17.4.0` (`rpc.Server`).

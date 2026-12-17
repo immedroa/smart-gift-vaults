@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { POST as handleMerchantPost } from "@/app/api/merchants/[slug]/route";
 import { chooseMerchant } from "@/lib/agent/curator";
 import { getMerchantBySlug } from "@/lib/merchants/catalog";
+import { checkRateLimit } from "@/lib/security/rate-limit";
 import { getExplorerTxUrl, unlockDayAndPayOnChain } from "@/lib/stellar";
 import { addAuditLog, getUnlockedDays, saveUnlockedDay } from "@/lib/store";
 
@@ -22,6 +24,24 @@ interface X402Challenge {
 
 export async function POST(request: NextRequest) {
   try {
+    const rl = checkRateLimit(request, {
+      key: "agent-open-day",
+      limit: 20,
+      windowMs: 10 * 60_000,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        {
+          error: "RateLimited",
+          message: `Too many requests. Retry in ${rl.retryAfterSeconds}s.`,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rl.retryAfterSeconds) },
+        }
+      );
+    }
+
     const body = (await request.json()) as {
       vaultId?: number;
       dayIndex?: number;
@@ -40,9 +60,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Derive baseUrl dynamically for Vercel serverless compatibility
-    const baseUrl = new URL(request.url).origin;
-
     // 1. Load previously unlocked days so the agent varies surprises across days
     const previousDays = await getUnlockedDays(body.vaultId);
     const decision = await chooseMerchant({
@@ -60,19 +77,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const merchantUrl = `${baseUrl}/api/merchants/${merchant.slug}`;
-
     // 2. Request resource -> expect HTTP 402 Payment Required challenge
-    const challengeRes = await fetch(merchantUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        vaultId: body.vaultId,
-        dayIndex: body.dayIndex,
-        recipientName: body.recipientName,
-        preferences: body.preferences,
-      }),
+    const merchantReqBody = JSON.stringify({
+      vaultId: body.vaultId,
+      dayIndex: body.dayIndex,
+      recipientName: body.recipientName,
+      preferences: body.preferences,
     });
+    const challengeRes = await handleMerchantPost(
+      new NextRequest(`http://internal.local/api/merchants/${merchant.slug}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: merchantReqBody,
+      }),
+      { params: Promise.resolve({ slug: merchant.slug }) }
+    );
 
     if (challengeRes.status !== 402) {
       const errBody = await challengeRes.text();
@@ -129,20 +148,18 @@ export async function POST(request: NextRequest) {
     }
 
     // 5. Retry merchant with proof headers (X-Payment-Tx-Hash + X-Request-Id)
-    const fulfillRes = await fetch(merchantUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Payment-Tx-Hash": onChainResult.txHash,
-        "X-Request-Id": challenge.requestId,
-      },
-      body: JSON.stringify({
-        vaultId: body.vaultId,
-        dayIndex: body.dayIndex,
-        recipientName: body.recipientName,
-        preferences: body.preferences,
+    const fulfillRes = await handleMerchantPost(
+      new NextRequest(`http://internal.local/api/merchants/${merchant.slug}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Payment-Tx-Hash": onChainResult.txHash,
+          "X-Request-Id": challenge.requestId,
+        },
+        body: merchantReqBody,
       }),
-    });
+      { params: Promise.resolve({ slug: merchant.slug }) }
+    );
 
     const fulfillJson = await fulfillRes.json();
     if (!fulfillRes.ok) {

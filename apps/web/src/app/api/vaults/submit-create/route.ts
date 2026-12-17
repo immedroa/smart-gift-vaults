@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getExplorerTxUrl, submitSignedTxXdr } from "@/lib/stellar";
+import {
+  assertTxTargetsContract,
+  getExplorerTxUrl,
+  getVaultOnChain,
+  submitSignedTxXdr,
+} from "@/lib/stellar";
 import { addAuditLog, saveVaultMetadata } from "@/lib/store";
 
 export const maxDuration = 60;
@@ -25,6 +30,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    assertTxTargetsContract(body.signedXdr);
+
     const result = await submitSignedTxXdr(body.signedXdr);
 
     let vaultId: number | null =
@@ -32,19 +39,24 @@ export async function POST(request: NextRequest) {
         ? Number(result.returnValue)
         : null;
 
-    if (!vaultId) {
-      const createdEvent = result.events.find((ev) => {
-        const t0 = String(ev.topics[0] ?? "").toLowerCase();
-        return t0 === "vault_created" || t0 === "vaultcreated";
-      });
-      if (createdEvent && createdEvent.topics[1] !== undefined) {
-        vaultId = Number(createdEvent.topics[1]);
-      }
+    const createdEvent = result.events.find((ev) => {
+      const t0 = String(ev.topics[0] ?? "").toLowerCase();
+      return t0 === "vault_created" || t0 === "vaultcreated";
+    });
+
+    if (!vaultId && createdEvent && createdEvent.topics[1] !== undefined) {
+      vaultId = Number(createdEvent.topics[1]);
     }
 
     if (!vaultId || Number.isNaN(vaultId)) {
       throw new Error("Could not extract vaultId from submitted transaction.");
     }
+
+    const eventData = (createdEvent?.data ?? {}) as Record<string, unknown>;
+    const verifiedOwner =
+      typeof eventData.owner === "string" && eventData.owner.startsWith("G")
+        ? eventData.owner
+        : (await getVaultOnChain(vaultId)).owner;
 
     const meta = body.metadata ?? {};
     await saveVaultMetadata({
@@ -54,7 +66,7 @@ export async function POST(request: NextRequest) {
       senderName: meta.senderName?.trim() || null,
       recipientName: meta.recipientName?.trim() || null,
       preferences: meta.preferences?.trim() || null,
-      ownerAddress: meta.ownerAddress?.trim() || "",
+      ownerAddress: verifiedOwner,
       createTxHash: result.txHash,
     });
 

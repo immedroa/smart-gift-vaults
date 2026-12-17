@@ -184,6 +184,9 @@ async function main() {
     `MERCHANT_SHADY_PUBLIC_KEY=G...`,
     ``,
     `GEMINI_API_KEY=`,
+    `GEMINI_MODEL=gemini-3.5-flash-lite`,
+    `SUPABASE_URL=`,
+    `SUPABASE_SERVICE_ROLE_KEY=`,
     ``,
   ].join("\n");
 

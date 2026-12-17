@@ -10,9 +10,11 @@ mod test;
 use soroban_sdk::{contract, contractimpl, token, Address, BytesN, Env, Vec};
 
 pub use crate::errors::VaultError;
-pub use crate::events::{DayUnlocked, VaultCreated, VaultPauseUpdated, VaultWithdrawn};
+pub use crate::events::{
+    DayUnlocked, VaultCreated, VaultPauseUpdated, VaultWithdrawn, WhitelistUpdated,
+};
 pub use crate::types::{
-    DataKey, Vault, INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD, MAX_DAYS,
+    DataKey, Vault, INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD, MAX_DAYS, MAX_WHITELIST_LEN,
     PERSISTENT_BUMP_AMOUNT, PERSISTENT_LIFETIME_THRESHOLD, SECONDS_PER_DAY,
 };
 
@@ -60,6 +62,7 @@ impl GiftVaultContract {
             || total_days < 1
             || total_days > MAX_DAYS
             || whitelist.is_empty()
+            || whitelist.len() > MAX_WHITELIST_LEN
         {
             return Err(VaultError::InvalidConfig);
         }
@@ -73,9 +76,12 @@ impl GiftVaultContract {
             .get(&DataKey::NextVaultId)
             .unwrap_or(1u64);
 
+        let next_vault_id = vault_id
+            .checked_add(1)
+            .ok_or(VaultError::ArithmeticOverflow)?;
         env.storage()
             .instance()
-            .set(&DataKey::NextVaultId, &(vault_id + 1));
+            .set(&DataKey::NextVaultId, &next_vault_id);
 
         let vault = Vault {
             owner: owner.clone(),
@@ -130,9 +136,10 @@ impl GiftVaultContract {
         }
 
         let now = env.ledger().timestamp();
-        if now < vault.start_timestamp
-            || (now - vault.start_timestamp) / SECONDS_PER_DAY < day_index as u64
-        {
+        let elapsed = now
+            .checked_sub(vault.start_timestamp)
+            .ok_or(VaultError::DayLocked)?;
+        if elapsed / SECONDS_PER_DAY < day_index as u64 {
             return Err(VaultError::DayLocked);
         }
 
@@ -161,7 +168,10 @@ impl GiftVaultContract {
         }
 
         // Checks-Effects-Interactions: update state before external token transfer
-        vault.remaining_balance -= amount;
+        vault.remaining_balance = vault
+            .remaining_balance
+            .checked_sub(amount)
+            .ok_or(VaultError::InsufficientBalance)?;
         vault.claimed_mask |= day_bit;
 
         let vault_key = DataKey::Vault(vault_id);
@@ -178,6 +188,7 @@ impl GiftVaultContract {
         DayUnlocked {
             vault_id,
             day_index,
+            token: vault.token,
             merchant,
             amount,
             request_id,
@@ -212,16 +223,23 @@ impl GiftVaultContract {
         let mut vault = load_vault(&env, vault_id)?;
         vault.owner.require_auth();
 
-        if whitelist.is_empty() {
+        if whitelist.is_empty() || whitelist.len() > MAX_WHITELIST_LEN {
             return Err(VaultError::InvalidConfig);
         }
 
+        let whitelist_len = whitelist.len();
         vault.whitelist = whitelist;
         let vault_key = DataKey::Vault(vault_id);
         env.storage().persistent().set(&vault_key, &vault);
 
         extend_instance_ttl(&env);
         extend_persistent_ttl(&env, &vault_key);
+
+        WhitelistUpdated {
+            vault_id,
+            whitelist_len,
+        }
+        .publish(&env);
 
         Ok(())
     }
@@ -257,10 +275,7 @@ impl GiftVaultContract {
     }
 
     pub fn get_vault(env: Env, vault_id: u64) -> Result<Vault, VaultError> {
-        let vault = load_vault(&env, vault_id)?;
-        extend_instance_ttl(&env);
-        extend_persistent_ttl(&env, &DataKey::Vault(vault_id));
-        Ok(vault)
+        load_vault(&env, vault_id)
     }
 
     pub fn is_day_claimed(env: Env, vault_id: u64, day_index: u32) -> Result<bool, VaultError> {
@@ -268,8 +283,6 @@ impl GiftVaultContract {
         if day_index >= vault.total_days {
             return Err(VaultError::InvalidDayIndex);
         }
-        extend_instance_ttl(&env);
-        extend_persistent_ttl(&env, &DataKey::Vault(vault_id));
         Ok((vault.claimed_mask & (1u32 << day_index)) != 0)
     }
 }

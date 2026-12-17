@@ -19,10 +19,19 @@ pub struct DayUnlocked {
     #[topic]
     pub vault_id: u64,
     pub day_index: u32,
+    pub token: Address,
     pub merchant: Address,
     pub amount: i128,
     pub request_id: BytesN<32>,
     pub remaining_balance: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WhitelistUpdated {
+    #[topic]
+    pub vault_id: u64,
+    pub whitelist_len: u32,
 }
 
 #[contractevent]

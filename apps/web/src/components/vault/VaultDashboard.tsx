@@ -16,6 +16,7 @@ import {
   Wallet,
 } from "lucide-react";
 import { useWallet } from "@/components/wallet/WalletProvider";
+import { stroopsToXlm } from "@/lib/stellar/format";
 import { OnChainInspector } from "./OnChainInspector";
 import type { UnlockedDayItem, VaultBundle } from "./types";
 
@@ -450,11 +451,7 @@ export function VaultDashboard({ vaultId }: { vaultId: number }) {
                     {unlockedRecord?.txHash && (
                       <div className="mt-4 flex items-center justify-between border-t border-stone-800/80 pt-3 text-[11px]">
                         <span className="font-mono text-stone-400">
-                          {(
-                            Number(BigInt(unlockedRecord.amountStroops)) /
-                            10_000_000
-                          ).toString()}{" "}
-                          XLM
+                          {stroopsToXlm(unlockedRecord.amountStroops)} XLM
                         </span>
                         <a
                           href={`https://stellar.expert/explorer/testnet/tx/${unlockedRecord.txHash}`}

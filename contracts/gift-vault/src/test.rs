@@ -3,7 +3,7 @@
 use super::*;
 use soroban_sdk::{
     testutils::{Address as _, Events, Ledger, MockAuth, MockAuthInvoke},
-    token, vec, Address, BytesN, Env, IntoVal,
+    token, vec, Address, BytesN, Env, FromVal, IntoVal, Map, Symbol, Val,
 };
 
 const XLM: i128 = 10_000_000;
@@ -533,4 +533,84 @@ fn test_10c_agent_cannot_set_paused() {
     }]);
 
     t.client.set_paused(&vault_id, &true);
+}
+
+#[test]
+fn test_11_whitelist_len_limit_and_update_event() {
+    let t = setup();
+    let start = t.env.ledger().timestamp();
+
+    let mut too_many: Vec<Address> = vec![&t.env];
+    for _ in 0..=MAX_WHITELIST_LEN {
+        too_many.push_back(Address::generate(&t.env));
+    }
+
+    assert_eq!(
+        t.client.try_create_vault(
+            &t.owner,
+            &t.agent,
+            &t.token_id,
+            &(20 * XLM),
+            &(5 * XLM),
+            &12,
+            &start,
+            &too_many,
+        ),
+        Err(Ok(VaultError::InvalidConfig))
+    );
+
+    let initial_wl = vec![&t.env, t.merchant1.clone()];
+    let vault_id = t.client.create_vault(
+        &t.owner,
+        &t.agent,
+        &t.token_id,
+        &(20 * XLM),
+        &(5 * XLM),
+        &12,
+        &start,
+        &initial_wl,
+    );
+
+    assert_eq!(
+        t.client.try_update_whitelist(&vault_id, &too_many),
+        Err(Ok(VaultError::InvalidConfig))
+    );
+
+    let updated_wl = vec![&t.env, t.merchant1.clone(), t.merchant2.clone()];
+    t.client.update_whitelist(&vault_id, &updated_wl);
+
+    let contract_events = t.env.events().all().filter_by_contract(&t.contract_id);
+    assert_eq!(contract_events.events().len(), 1);
+    let vault = t.client.get_vault(&vault_id);
+    assert_eq!(vault.whitelist.len(), 2);
+}
+
+#[test]
+fn test_12_day_unlocked_event_includes_token() {
+    let t = setup();
+    let start = t.env.ledger().timestamp();
+    let whitelist = vec![&t.env, t.merchant1.clone()];
+
+    let vault_id = t.client.create_vault(
+        &t.owner,
+        &t.agent,
+        &t.token_id,
+        &(20 * XLM),
+        &(5 * XLM),
+        &12,
+        &start,
+        &whitelist,
+    );
+
+    t.client
+        .unlock_day_and_pay(&vault_id, &0, &t.merchant1, &(3 * XLM), &req_id(&t.env, 99));
+
+    let contract_events = t.env.events().all().filter_by_contract(&t.contract_id);
+    assert_eq!(contract_events.events().len(), 1);
+    let raw_ev = contract_events.events().get(0).unwrap();
+    let soroban_sdk::xdr::ContractEventBody::V0(ref body) = raw_ev.body;
+    let data: Map<Symbol, Val> = Map::from_val(&t.env, &body.data);
+    let token_val = data.get(Symbol::new(&t.env, "token")).unwrap();
+    let emitted_token = Address::from_val(&t.env, &token_val);
+    assert_eq!(emitted_token, t.token_id);
 }

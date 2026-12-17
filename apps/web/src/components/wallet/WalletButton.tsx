@@ -8,7 +8,7 @@ function shortenAddress(addr: string) {
 }
 
 export function WalletButton() {
-  const { address, isConnecting, connect, disconnect } = useWallet();
+  const { address, isConnecting, error, connect, disconnect } = useWallet();
 
   if (address) {
     return (
@@ -28,14 +28,24 @@ export function WalletButton() {
   }
 
   return (
-    <button
-      type="button"
-      onClick={() => void connect()}
-      disabled={isConnecting}
-      className="inline-flex items-center gap-2 rounded-full border border-stone-700 bg-stone-900/90 px-4 py-1.5 text-xs font-medium text-stone-100 transition hover:border-amber-500/60 hover:bg-stone-800 disabled:opacity-50"
-    >
-      <Wallet className="h-3.5 w-3.5 text-amber-400" />
-      {isConnecting ? "Connecting..." : "Connect Wallet"}
-    </button>
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        onClick={() => void connect()}
+        disabled={isConnecting}
+        className="inline-flex items-center gap-2 rounded-full border border-stone-700 bg-stone-900/90 px-4 py-1.5 text-xs font-medium text-stone-100 transition hover:border-amber-500/60 hover:bg-stone-800 disabled:opacity-50"
+      >
+        <Wallet className="h-3.5 w-3.5 text-amber-400" />
+        {isConnecting ? "Connecting..." : "Connect Wallet"}
+      </button>
+      {error && (
+        <span
+          title={error}
+          className="hidden max-w-[160px] truncate rounded-full border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[10px] text-rose-300 sm:inline-block"
+        >
+          {error}
+        </span>
+      )}
+    </div>
   );
 }

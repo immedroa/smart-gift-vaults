@@ -1,7 +1,10 @@
 import {
+  Account,
   Address,
   Contract,
+  FeeBumpTransaction,
   StrKey,
+  Transaction,
   TransactionBuilder,
   nativeToScVal,
   rpc,
@@ -99,23 +102,41 @@ export type VerifyDayUnlockedResult =
       reason: string;
     };
 
-async function pollTransaction(
+async function sendAndPollTransaction(
   server: rpc.Server,
-  txHash: string,
-  maxAttempts = 40,
-  intervalMs = 1500
-): Promise<rpc.Api.GetSuccessfulTransactionResponse> {
-  for (let i = 0; i < maxAttempts; i++) {
-    const res = await server.getTransaction(txHash);
-    if (res.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-      return res;
-    }
-    if (res.status === rpc.Api.GetTransactionStatus.FAILED) {
-      throw new Error(`Transaction ${txHash} failed on-chain`);
-    }
-    await new Promise((r) => setTimeout(r, intervalMs));
+  tx: Transaction | FeeBumpTransaction,
+  label: string
+): Promise<{
+  txHash: string;
+  txRes: rpc.Api.GetSuccessfulTransactionResponse;
+}> {
+  let sendRes = await server.sendTransaction(tx);
+  for (let i = 0; sendRes.status === "TRY_AGAIN_LATER" && i < 5; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    sendRes = await server.sendTransaction(tx);
   }
-  throw new Error(`Timed out waiting for transaction ${txHash}`);
+
+  if (sendRes.status === "ERROR") {
+    throw new Error(
+      `${label} sendTransaction failed: ${JSON.stringify(sendRes.errorResult)}`
+    );
+  }
+  if (sendRes.status === "TRY_AGAIN_LATER") {
+    throw new Error(
+      `${label} not queued (TRY_AGAIN_LATER); retry or increase fee`
+    );
+  }
+
+  const polled = await server.pollTransaction(sendRes.hash, { attempts: 40 });
+  if (polled.status === rpc.Api.GetTransactionStatus.SUCCESS) {
+    return { txHash: sendRes.hash, txRes: polled };
+  }
+  if (polled.status === rpc.Api.GetTransactionStatus.FAILED) {
+    throw new Error(`Transaction ${sendRes.hash} failed on-chain`);
+  }
+  throw new Error(
+    `Timed out waiting for transaction ${sendRes.hash} (status=${polled.status})`
+  );
 }
 
 function serializeForJson(value: unknown): unknown {
@@ -180,7 +201,7 @@ export async function createVaultOnChain(
     networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(op)
-    .setTimeout(60)
+    .setTimeout(params.unsignedOnly ? 180 : 60)
     .build();
 
   const sim = await server.simulateTransaction(tx);
@@ -197,12 +218,11 @@ export async function createVaultOnChain(
   }
 
   assembled.sign(sponsor);
-  const sendRes = await server.sendTransaction(assembled);
-  if (sendRes.status === "ERROR") {
-    throw new Error(`create_vault sendTransaction failed: ${JSON.stringify(sendRes.errorResult)}`);
-  }
-
-  const txRes = await pollTransaction(server, sendRes.hash);
+  const { txHash, txRes } = await sendAndPollTransaction(
+    server,
+    assembled,
+    "create_vault"
+  );
   if (!txRes.returnValue) {
     throw new Error("create_vault succeeded but returned no vault_id");
   }
@@ -211,7 +231,7 @@ export async function createVaultOnChain(
   return {
     unsignedOnly: false,
     vaultId,
-    txHash: sendRes.hash,
+    txHash,
     ledger: txRes.ledger,
   };
 }
@@ -263,21 +283,18 @@ export async function unlockDayAndPayOnChain(
   const assembled = rpc.assembleTransaction(tx, sim).build();
   assembled.sign(agent);
 
-  const sendRes = await server.sendTransaction(assembled);
-  if (sendRes.status === "ERROR") {
-    throw new Error(
-      `unlock_day_and_pay sendTransaction failed: ${JSON.stringify(sendRes.errorResult)}`
-    );
-  }
-
-  const txRes = await pollTransaction(server, sendRes.hash);
+  const { txHash, txRes } = await sendAndPollTransaction(
+    server,
+    assembled,
+    "unlock_day_and_pay"
+  );
   const decodedEvents = (txRes.events?.contractEventsXdr ?? [])
     .flat()
     .map((ev) => serializeForJson(decodeContractEvent(ev)));
 
   return {
     ok: true,
-    txHash: sendRes.hash,
+    txHash,
     ledger: txRes.ledger,
     events: decodedEvents,
   };
@@ -322,6 +339,7 @@ export async function verifyDayUnlockedTx(
     const eventVaultId = Number(decoded.topics[1]);
     const data = (decoded.data ?? {}) as Record<string, unknown>;
     const eventDayIndex = Number(data.day_index);
+    const eventToken = String(data.token ?? "");
     const eventMerchant = String(data.merchant ?? "");
     const eventAmount = BigInt(data.amount as string | number | bigint);
     const eventReqBytes = data.request_id as Uint8Array | Buffer | undefined;
@@ -333,10 +351,18 @@ export async function verifyDayUnlockedTx(
     if (
       eventVaultId === expected.vaultId &&
       eventDayIndex === expected.dayIndex &&
+      eventToken === config.xlmSacId &&
       eventMerchant === expected.merchantAddress &&
       eventAmount === expected.amountStroops &&
       eventReqHex === expected.requestIdHex.toLowerCase()
     ) {
+      const vault = await getVaultOnChain(expected.vaultId);
+      if (vault.token !== config.xlmSacId) {
+        return {
+          verified: false,
+          reason: `Vault #${expected.vaultId} token mismatch: expected ${config.xlmSacId}, got ${vault.token}`,
+        };
+      }
       return {
         verified: true,
         ledger: txRes.ledger,
@@ -363,7 +389,7 @@ export async function verifyDayUnlockedTx(
 export async function getVaultOnChain(vaultId: number): Promise<VaultState> {
   const config = getStellarConfig();
   const server = getRpcServer();
-  const sourceAccount = await server.getAccount(config.sponsorPublicKey);
+  const sourceAccount = new Account(config.sponsorPublicKey, "0");
   const contract = new Contract(config.contractId);
 
   const tx = new TransactionBuilder(sourceAccount, {
@@ -409,6 +435,46 @@ export async function getVaultOnChain(vaultId: number): Promise<VaultState> {
   };
 }
 
+export async function getXlmSacBalance(address: string): Promise<bigint> {
+  const config = getStellarConfig();
+  const server = getRpcServer();
+  const sourceAccount = new Account(address, "0");
+  const sac = new Contract(config.xlmSacId);
+
+  const tx = new TransactionBuilder(sourceAccount, {
+    fee: "100",
+    networkPassphrase: NETWORK_PASSPHRASE,
+  })
+    .addOperation(sac.call("balance", new Address(address).toScVal()))
+    .setTimeout(30)
+    .build();
+
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim) || !rpc.Api.isSimulationSuccess(sim) || !sim.result?.retval) {
+    throw new Error(`Failed to read XLM SAC balance for ${address}`);
+  }
+  return BigInt(scValToNative(sim.result.retval) as string | number | bigint);
+}
+
+export function assertTxTargetsContract(signedXdr: string): void {
+  const config = getStellarConfig();
+  const tx = TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
+  if (tx instanceof FeeBumpTransaction) {
+    throw new Error("FeeBumpTransaction is not supported here.");
+  }
+  const targetsContract = tx.operations.some((op) => {
+    if (op.type !== "invokeHostFunction") return false;
+    if (op.func.type !== "hostFunctionTypeInvokeContract") return false;
+    const contractAddr = Address.fromScAddress(
+      op.func.invokeContract.contractAddress
+    ).toString();
+    return contractAddr === config.contractId;
+  });
+  if (!targetsContract) {
+    throw new Error("Transaction does not invoke GIFT_VAULT_CONTRACT_ID.");
+  }
+}
+
 export async function submitSignedTxXdr(signedXdr: string): Promise<{
   txHash: string;
   ledger: number;
@@ -417,19 +483,17 @@ export async function submitSignedTxXdr(signedXdr: string): Promise<{
 }> {
   const server = getRpcServer();
   const tx = TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
-  const sendRes = await server.sendTransaction(tx);
-  if (sendRes.status === "ERROR") {
-    throw new Error(
-      `sendTransaction failed: ${JSON.stringify(sendRes.errorResult)}`
-    );
-  }
-  const txRes = await pollTransaction(server, sendRes.hash);
+  const { txHash, txRes } = await sendAndPollTransaction(
+    server,
+    tx,
+    "submitSignedTxXdr"
+  );
   const events = (txRes.events?.contractEventsXdr ?? [])
     .flat()
     .map((ev) => decodeContractEvent(ev));
 
   return {
-    txHash: sendRes.hash,
+    txHash,
     ledger: txRes.ledger,
     returnValue: txRes.returnValue ? scValToNative(txRes.returnValue) : null,
     events,
@@ -464,7 +528,7 @@ export async function prepareAdminTxOnChain(params: {
     networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(op)
-    .setTimeout(60)
+    .setTimeout(180)
     .build();
 
   const sim = await server.simulateTransaction(tx);
@@ -507,6 +571,12 @@ export async function getVaultEventsOnChain(
   const filter: rpc.Api.EventFilter = {
     type: "contract",
     contractIds: [config.contractId],
+    topics: [
+      [
+        xdr.ScVal.scvSymbol("day_unlocked").toXDR("base64"),
+        nativeToScVal(BigInt(vaultId), { type: "u64" }).toXDR("base64"),
+      ],
+    ],
   };
 
   let res: rpc.Api.GetEventsResponse;

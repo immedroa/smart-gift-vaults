@@ -1,9 +1,11 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { checkRateLimit } from "@/lib/security/rate-limit";
 import {
   createVaultOnChain,
   getExplorerTxUrl,
   getStellarConfig,
   getVaultOnChain,
+  getXlmSacBalance,
   xlmToStroops,
 } from "@/lib/stellar";
 import { addAuditLog, saveVaultMetadata } from "@/lib/store";
@@ -12,9 +14,38 @@ export const maxDuration = 60;
 
 const SECONDS_PER_DAY = 86_400;
 
-export async function POST() {
+export async function POST(request: NextRequest) {
   try {
+    const rl = checkRateLimit(request, {
+      key: "demo-create",
+      limit: 5,
+      windowMs: 15 * 60_000,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        {
+          error: "RateLimited",
+          message: `Too many demo vaults created from this IP. Retry in ${rl.retryAfterSeconds}s.`,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rl.retryAfterSeconds) },
+        }
+      );
+    }
+
     const config = getStellarConfig();
+    const sponsorBalance = await getXlmSacBalance(config.sponsorPublicKey);
+    if (sponsorBalance < xlmToStroops("485")) {
+      return NextResponse.json(
+        {
+          error: "SponsorLowBalance",
+          message:
+            "Testnet demo sponsor wallet is low on XLM and needs a Friendbot top-up. Use 'Create My Vault with Wallet' instead.",
+        },
+        { status: 503 }
+      );
+    }
     // Set start_timestamp 2 days in the past so day_index 0, 1, and 2 are immediately unlocked,
     // while day_index 3..11 enforce DayLocked on-chain.
     const startTimestamp = Math.floor(Date.now() / 1000) - 2 * SECONDS_PER_DAY;

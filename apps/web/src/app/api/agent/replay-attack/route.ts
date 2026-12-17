@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { POST as handleMerchantPost } from "@/app/api/merchants/[slug]/route";
 import { getMerchantBySlug } from "@/lib/merchants/catalog";
 import { getVaultOnChain, unlockDayAndPayOnChain } from "@/lib/stellar";
 import { addAuditLog, getUnlockedDays } from "@/lib/store";
@@ -34,12 +35,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const baseUrl = new URL(request.url).origin;
-
     // 1. Replay against HTTP 402 Merchant endpoint -> expect 409 Conflict
-    const merchantReplayRes = await fetch(
-      `${baseUrl}/api/merchants/${merchant.slug}`,
-      {
+    const merchantReplayRes = await handleMerchantPost(
+      new NextRequest(`http://internal.local/api/merchants/${merchant.slug}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -50,7 +48,8 @@ export async function POST(request: NextRequest) {
           vaultId: body.vaultId,
           dayIndex: target.dayIndex,
         }),
-      }
+      }),
+      { params: Promise.resolve({ slug: merchant.slug }) }
     );
     const merchantReplayBody = await merchantReplayRes.json();
 

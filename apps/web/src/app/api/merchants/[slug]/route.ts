@@ -130,26 +130,43 @@ export async function POST(
       preferences: body.preferences,
     });
 
-    return NextResponse.json(
-      {
-        ok: true,
-        merchant: {
-          slug: merchant.slug,
-          name: merchant.name,
-          address: merchant.address,
-        },
-        surprise,
-        payment: {
-          txHash: txHashHeader,
-          requestId: stored.requestId,
-          ledger: verification.ledger,
-          amountXlm: stored.amountXlm,
-          amountStroops: stored.amountStroops,
-          verifiedOnChain: true,
-        },
+    const config = getStellarConfig();
+    const caip2Network =
+      config.network === "mainnet" ? "stellar:pubnet" : "stellar:testnet";
+
+    const responseBody = {
+      ok: true,
+      merchant: {
+        slug: merchant.slug,
+        name: merchant.name,
+        address: merchant.address,
       },
-      { status: 200 }
-    );
+      surprise,
+      payment: {
+        txHash: txHashHeader,
+        requestId: stored.requestId,
+        ledger: verification.ledger,
+        amountXlm: stored.amountXlm,
+        amountStroops: stored.amountStroops,
+        verifiedOnChain: true,
+      },
+    };
+    const paymentResponseHeader = Buffer.from(
+      JSON.stringify({
+        txHash: txHashHeader,
+        network: caip2Network,
+        requestId: stored.requestId,
+        ledger: verification.ledger,
+        verifiedOnChain: true,
+      })
+    ).toString("base64");
+
+    return NextResponse.json(responseBody, {
+      status: 200,
+      headers: {
+        "PAYMENT-RESPONSE": paymentResponseHeader,
+      },
+    });
   }
 
   // First call (no payment headers): issue HTTP 402 Payment Required challenge
@@ -164,6 +181,8 @@ export async function POST(
   }
 
   const config = getStellarConfig();
+  const caip2Network =
+    config.network === "mainnet" ? "stellar:pubnet" : "stellar:testnet";
   const requestId = crypto.randomBytes(32).toString("hex");
   const pending = await createPendingRequest({
     requestId,
@@ -175,20 +194,27 @@ export async function POST(
     amountXlm: merchant.amountXlm,
   });
 
-  return NextResponse.json(
-    {
-      protocol: "x402-soroban-vault",
-      network: config.network,
-      contractId: config.contractId,
-      asset: config.xlmSacId,
-      merchantAddress: merchant.address,
-      amountStroops: pending.amountStroops,
-      amountXlm: pending.amountXlm,
-      requestId: pending.requestId,
-      expiresAt: pending.expiresAt,
-      vaultId: pending.vaultId,
-      dayIndex: pending.dayIndex,
+  const challengePayload = {
+    protocol: "x402-soroban-vault",
+    network: caip2Network,
+    contractId: config.contractId,
+    asset: config.xlmSacId,
+    merchantAddress: merchant.address,
+    amountStroops: pending.amountStroops,
+    amountXlm: pending.amountXlm,
+    requestId: pending.requestId,
+    expiresAt: pending.expiresAt,
+    vaultId: pending.vaultId,
+    dayIndex: pending.dayIndex,
+  };
+  const paymentRequiredHeader = Buffer.from(
+    JSON.stringify(challengePayload)
+  ).toString("base64");
+
+  return NextResponse.json(challengePayload, {
+    status: 402,
+    headers: {
+      "PAYMENT-REQUIRED": paymentRequiredHeader,
     },
-    { status: 402 }
-  );
+  });
 }

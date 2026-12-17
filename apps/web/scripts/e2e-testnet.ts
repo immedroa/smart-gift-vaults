@@ -37,7 +37,7 @@ async function main() {
   assert.ok(typeof vault1Id === "number" && vault1Id > 0, "vaultId must be positive");
   assert.ok(typeof s1.json.txHash === "string" && s1.json.txHash.length > 0, "txHash missing");
   const vault1State = s1.json.vault as Record<string, unknown>;
-  assert.equal(vault1State.remainingBalanceXlm, "60");
+  assert.equal(vault1State.remainingBalanceXlm, "480");
   console.log(`  PASS: Vault #${vault1Id} created on Testnet! txHash=${s1.json.txHash}`);
   console.log(`        Contract: ${s1.json.contractId}`);
   console.log(`        Explorer: ${s1.json.explorerUrl}\n`);
@@ -47,8 +47,8 @@ async function main() {
   const s2 = await postJson("/api/agent/open-day", {
     vaultId: vault1Id,
     dayIndex: 0,
-    recipientName: "Sofía",
-    preferences: "Le encanta el café de especialidad",
+    recipientName: "Maya",
+    preferences: "Loves specialty coffee and thoughtful daily notes",
     forcedMerchantSlug: "coffee",
   });
   assert.equal(s2.status, 200, `Expected 200, got ${s2.status}: ${JSON.stringify(s2.json)}`);
@@ -65,11 +65,11 @@ async function main() {
   console.log(`        voucherCode=${day0Surprise.voucherCode}`);
   console.log(`        Explorer: ${s2.json.explorerUrl}\n`);
 
-  // Scenario 3: Attempt Day 1 immediately -> DayLocked
-  console.log("[3/5] Attempting Day 1 immediately -> expect Soroban DayLocked...");
+  // Scenario 3: Attempt Day 3 (time-locked) immediately -> DayLocked
+  console.log("[3/5] Attempting Day 3 immediately -> expect Soroban DayLocked...");
   const s3 = await postJson("/api/agent/open-day", {
     vaultId: vault1Id,
-    dayIndex: 1,
+    dayIndex: 3,
     forcedMerchantSlug: "poem",
   });
   assert.equal(s3.status, 400, `Expected 400, got ${s3.status}: ${JSON.stringify(s3.json)}`);
@@ -98,7 +98,7 @@ async function main() {
   const vault2Id = s5Vault.json.vaultId as number;
   console.log(`  Created Vault #${vault2Id} (txHash=${s5Vault.json.txHash})`);
 
-  console.log("  [5a] Testing 'luxury' (50 XLM > 5 XLM limit) -> expect ExceedsDailyLimit...");
+  console.log("  [5a] Testing 'luxury' (200 XLM > 40 XLM limit) -> expect ExceedsDailyLimit...");
   const s5a = await postJson("/api/agent/open-day", {
     vaultId: vault2Id,
     dayIndex: 0,

@@ -15,4 +15,5 @@ pub enum VaultError {
     InsufficientBalance = 9,
     MerchantNotWhitelisted = 10,
     RequestAlreadyUsed = 11,
+    ArithmeticOverflow = 12,
 }
