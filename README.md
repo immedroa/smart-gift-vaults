@@ -27,10 +27,10 @@ Built for **Stellar Hacks: Full Orbit**, Smart Gift Vaults lets a giver lock XLM
 | Resource | Value / Explorer Link |
 | :--- | :--- |
 | **Network** | Stellar Testnet (Protocol 30 "Bell") |
-| **`gift-vault` Contract ID** | `CB266VI4YCK6DMSZLEZFK76I5SGVL46LJFRHPAZ5PLS2OPNXK76Y5GGS` ([Stellar.expert](https://stellar.expert/explorer/testnet/contract/CB266VI4YCK6DMSZLEZFK76I5SGVL46LJFRHPAZ5PLS2OPNXK76Y5GGS)) |
-| **Contract Deploy Tx** | [`6e6aaa46628411f694bab5304342d093b4832708a767be267335361fcb8ec954`](https://stellar.expert/explorer/testnet/tx/6e6aaa46628411f694bab5304342d093b4832708a767be267335361fcb8ec954) |
+| **`gift-vault` Contract ID** | `CDPXE6LKZ3OFPY5DLX3COKT4LW4GJM6ZCJJPPJZQLOF4TM6FGAFUE5TT` ([Stellar.expert](https://stellar.expert/explorer/testnet/contract/CDPXE6LKZ3OFPY5DLX3COKT4LW4GJM6ZCJJPPJZQLOF4TM6FGAFUE5TT)) |
+| **Contract Deploy Tx** | [`b11eb211b606501173d3e6ed942b9973e5742c5493595f418b4b02867fdad640`](https://stellar.expert/explorer/testnet/tx/b11eb211b606501173d3e6ed942b9973e5742c5493595f418b4b02867fdad640) |
 | **Native XLM SAC ID** | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` |
-| **Live Day 0 Unlock Tx (HTTP 402)** | [`bb131528cdebfbc9c2c89579b1ce622e2277f0161d5474f6c9beb44110f61c7a`](https://stellar.expert/explorer/testnet/tx/bb131528cdebfbc9c2c89579b1ce622e2277f0161d5474f6c9beb44110f61c7a) |
+| **Live Day 0 Unlock Tx (HTTP 402)** | [`111a74b459321608e58c4c2de1cca855275cbb4c7f606c92c2e2ac54a9e33155`](https://stellar.expert/explorer/testnet/tx/111a74b459321608e58c4c2de1cca855275cbb4c7f606c92c2e2ac54a9e33155) (Ledger 6303448, Vault #1, 28 XLM) |
 
 ---
 
@@ -62,6 +62,18 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for full technical details.
 
 ---
 
+## What's Real On-Chain vs. Simulated
+
+| Layer | Status | Details |
+| :--- | :--- | :--- |
+| **Vault Escrow, Time-Locks, Caps, Whitelist, Anti-Replay** | **Real On-Chain (Stellar Testnet)** | Enforced by `contracts/gift-vault` on Protocol 30 ("Bell") using the native XLM SAC (`token::Client::transfer`). |
+| **Wallet Signing & Owner Controls** | **Real On-Chain (Stellar Wallets Kit)** | `/create` and owner actions (`set_paused`, `withdraw_remaining`) build unsigned Soroban transactions signed in the user's browser wallet. |
+| **RPC Verification & Event Sync** | **Real On-Chain (Soroban RPC)** | `server.getTransaction` verifies `DayUnlocked` events (including `token === XLM_SAC_ID`), and `server.getEvents` indexes live vault events. |
+| **Merchants (`POST /api/merchants/[slug]`)** | **Simulated HTTP 402 Merchants** | All 6 curatable merchants (`poem`, `ai-credits`, `depin-data`, `coffee`, `dessert`, `streaming`) + 2 test merchants (`luxury`, `shady`) are simulated API endpoints issuing deterministic voucher codes (and Gemini letters for `poem`). On Testnet, `coffee`/`depin-data`/`dessert` share `MERCHANT_COFFEE_PUBLIC_KEY` and `poem`/`ai-credits`/`streaming` share `MERCHANT_POEM_PUBLIC_KEY` as their settlement addresses. |
+| **AI Curator (`GEMINI_API_KEY`)** | **Live LLM with Deterministic Fallback** | Uses Gemini (`gemini-3.5-flash-lite` by default) when `GEMINI_API_KEY` is configured; if omitted, falls back cleanly to a deterministic curator and poem generator. |
+
+---
+
 ## Security & Trust Model
 
 - **Owner:** Deposits funds and defines immutable rules (`daily_limit`, `start_timestamp`, `total_days`, `whitelist`, `agent`). Can pause/resume (`set_paused`) or withdraw remaining funds (`withdraw_remaining`) at any time.
@@ -77,9 +89,14 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for full technical details.
 
 ## Local Setup & Verification
 
+### Prerequisites
+- **Node.js 22+** (required by `@stellar/stellar-sdk@17.4.0`)
+- **Rust** with target `wasm32v1-none` (`rustup target add wasm32v1-none`)
+- **Stellar CLI v30.0.0+** (`stellar contract build`)
+
 ### 1. Soroban Contract (Rust)
 ```bash
-# Run all 12 unit tests
+# Run all 14 unit tests
 cargo test
 
 # Build optimized WASM (target wasm32v1-none)
@@ -94,6 +111,7 @@ Run [`supabase/schema.sql`](./supabase/schema.sql) in the Supabase SQL Editor. W
 cd apps/web
 cp .env.example .env.local
 # Fill in Testnet keys / contract ID (or run: npx tsx scripts/deploy-testnet.ts)
+# Note: GEMINI_API_KEY is optional; omitting it uses the deterministic fallback.
 npm install
 npm run dev
 ```
