@@ -72,11 +72,11 @@ export function stroopsToXlm(stroops: bigint | number | string): string {
 }
 
 export function getExplorerTxUrl(txHash: string): string {
-  return `https://lab.stellar.org/r/testnet/transaction/${txHash}`;
+  return `https://stellar.expert/explorer/testnet/tx/${txHash}`;
 }
 
 export function getExplorerContractUrl(contractId: string): string {
-  return `https://lab.stellar.org/r/testnet/contract/${contractId}`;
+  return `https://stellar.expert/explorer/testnet/contract/${contractId}`;
 }
 
 export function getPublicContractInfo() {

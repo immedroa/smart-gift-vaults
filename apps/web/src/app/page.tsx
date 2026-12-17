@@ -42,7 +42,7 @@ const GUARANTEES = [
 
 export default function HomePage() {
   let contractId = "";
-  let explorerContractUrl = "https://lab.stellar.org";
+  let explorerContractUrl = "https://stellar.expert/explorer/testnet";
   try {
     const cfg = getStellarConfig();
     contractId = cfg.contractId;
@@ -94,7 +94,7 @@ export default function HomePage() {
             rel="noreferrer"
             className="inline-flex items-center gap-1 text-amber-300 underline decoration-amber-500/40 underline-offset-4 hover:text-amber-200"
           >
-            View on Stellar Lab
+            View on Stellar.expert
             <ExternalLink className="h-3 w-3" />
           </a>
         </div>

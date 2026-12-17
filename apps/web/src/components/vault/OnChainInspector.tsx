@@ -187,13 +187,13 @@ export function OnChainInspector({
               key: "sac",
               label: "XLM SAC",
               value: contractInfo.xlmSacId,
-              href: `https://lab.stellar.org/r/testnet/contract/${contractInfo.xlmSacId}`,
+              href: `https://stellar.expert/explorer/testnet/contract/${contractInfo.xlmSacId}`,
             },
             {
               key: "agent",
               label: "Authorized Agent",
               value: vault.agent,
-              href: `https://lab.stellar.org/r/testnet/account/${vault.agent}`,
+              href: `https://stellar.expert/explorer/testnet/account/${vault.agent}`,
             },
           ].map((item) => (
             <div
@@ -224,7 +224,7 @@ export function OnChainInspector({
                   target="_blank"
                   rel="noreferrer"
                   className="rounded-lg p-1.5 text-amber-300/80 transition hover:bg-stone-800 hover:text-amber-200"
-                  title="Open in Stellar Lab"
+                  title="Open in Stellar.expert"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
@@ -432,7 +432,7 @@ export function OnChainInspector({
                       {ev.ledger})
                     </span>
                     <a
-                      href={`https://lab.stellar.org/r/testnet/transaction/${ev.txHash}`}
+                      href={`https://stellar.expert/explorer/testnet/tx/${ev.txHash}`}
                       target="_blank"
                       rel="noreferrer"
                       className="text-amber-300 hover:underline"
@@ -479,7 +479,7 @@ export function OnChainInspector({
 
                 {log.txHash && (
                   <a
-                    href={`https://lab.stellar.org/r/testnet/transaction/${log.txHash}`}
+                    href={`https://stellar.expert/explorer/testnet/tx/${log.txHash}`}
                     target="_blank"
                     rel="noreferrer"
                     className="mt-1 inline-flex items-center gap-1 font-mono text-[11px] text-amber-300 hover:underline"

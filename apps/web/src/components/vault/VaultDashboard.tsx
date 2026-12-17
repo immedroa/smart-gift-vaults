@@ -448,12 +448,12 @@ export function VaultDashboard({ vaultId }: { vaultId: number }) {
                           XLM
                         </span>
                         <a
-                          href={`https://lab.stellar.org/r/testnet/transaction/${unlockedRecord.txHash}`}
+                          href={`https://stellar.expert/explorer/testnet/tx/${unlockedRecord.txHash}`}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 text-amber-300 hover:underline"
                         >
-                          Stellar Lab
+                          Stellar.expert
                           <ExternalLink className="h-3 w-3" />
                         </a>
                       </div>
