@@ -74,3 +74,20 @@ export function stroopsToXlm(stroops: bigint | number | string): string {
 export function getExplorerTxUrl(txHash: string): string {
   return `https://lab.stellar.org/r/testnet/transaction/${txHash}`;
 }
+
+export function getExplorerContractUrl(contractId: string): string {
+  return `https://lab.stellar.org/r/testnet/contract/${contractId}`;
+}
+
+export function getPublicContractInfo() {
+  const cfg = getStellarConfig();
+  return {
+    network: cfg.network,
+    rpcUrl: cfg.rpcUrl,
+    contractId: cfg.contractId,
+    xlmSacId: cfg.xlmSacId,
+    agentPublicKey: cfg.agentPublicKey,
+    merchantAddresses: cfg.merchantAddresses,
+    explorerContractUrl: getExplorerContractUrl(cfg.contractId),
+  };
+}

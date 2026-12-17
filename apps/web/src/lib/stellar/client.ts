@@ -408,3 +408,166 @@ export async function getVaultOnChain(vaultId: number): Promise<VaultState> {
     paused: Boolean(raw.paused),
   };
 }
+
+export async function submitSignedTxXdr(signedXdr: string): Promise<{
+  txHash: string;
+  ledger: number;
+  returnValue: unknown;
+  events: ReturnType<typeof decodeContractEvent>[];
+}> {
+  const server = getRpcServer();
+  const tx = TransactionBuilder.fromXDR(signedXdr, NETWORK_PASSPHRASE);
+  const sendRes = await server.sendTransaction(tx);
+  if (sendRes.status === "ERROR") {
+    throw new Error(
+      `sendTransaction failed: ${JSON.stringify(sendRes.errorResult)}`
+    );
+  }
+  const txRes = await pollTransaction(server, sendRes.hash);
+  const events = (txRes.events?.contractEventsXdr ?? [])
+    .flat()
+    .map((ev) => decodeContractEvent(ev));
+
+  return {
+    txHash: sendRes.hash,
+    ledger: txRes.ledger,
+    returnValue: txRes.returnValue ? scValToNative(txRes.returnValue) : null,
+    events,
+  };
+}
+
+export async function prepareAdminTxOnChain(params: {
+  vaultId: number;
+  ownerAddress: string;
+  action: "set_paused" | "withdraw_remaining";
+  paused?: boolean;
+}): Promise<{ xdr: string }> {
+  const config = getStellarConfig();
+  const server = getRpcServer();
+  const sourceAccount = await server.getAccount(params.ownerAddress);
+  const contract = new Contract(config.contractId);
+
+  const op =
+    params.action === "set_paused"
+      ? contract.call(
+          "set_paused",
+          nativeToScVal(BigInt(params.vaultId), { type: "u64" }),
+          nativeToScVal(Boolean(params.paused), { type: "bool" })
+        )
+      : contract.call(
+          "withdraw_remaining",
+          nativeToScVal(BigInt(params.vaultId), { type: "u64" })
+        );
+
+  const tx = new TransactionBuilder(sourceAccount, {
+    fee: "100000",
+    networkPassphrase: NETWORK_PASSPHRASE,
+  })
+    .addOperation(op)
+    .setTimeout(60)
+    .build();
+
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim)) {
+    const parsed = parseSorobanError(sim.error);
+    throw new Error(
+      `${params.action} simulation failed (${parsed.errorName}): ${parsed.rawSimulationError}`
+    );
+  }
+
+  const assembled = rpc.assembleTransaction(tx, sim).build();
+  return { xdr: assembled.toXDR() };
+}
+
+export interface OnChainDayUnlockedEvent {
+  id: string;
+  ledger: number;
+  ledgerClosedAt: string;
+  txHash: string;
+  vaultId: number;
+  dayIndex: number;
+  merchant: string;
+  amountStroops: string;
+  amountXlm: string;
+  requestIdHex: string;
+  remainingBalanceStroops: string;
+}
+
+export async function getVaultEventsOnChain(
+  vaultId: number,
+  cursor?: string
+): Promise<{
+  events: OnChainDayUnlockedEvent[];
+  cursor: string;
+  latestLedger: number;
+}> {
+  const config = getStellarConfig();
+  const server = getRpcServer();
+
+  const filter: rpc.Api.EventFilter = {
+    type: "contract",
+    contractIds: [config.contractId],
+  };
+
+  let res: rpc.Api.GetEventsResponse;
+  if (cursor) {
+    res = await server.getEvents({
+      filters: [filter],
+      cursor,
+      limit: 100,
+    });
+  } else {
+    const health = await server.getHealth();
+    const startLedger = Math.max(
+      health.oldestLedger,
+      health.latestLedger - 15000
+    );
+    res = await server.getEvents({
+      filters: [filter],
+      startLedger,
+      limit: 100,
+    });
+  }
+
+  const events: OnChainDayUnlockedEvent[] = [];
+  for (const ev of res.events) {
+    const topics = ev.topic.map((t) => scValToNative(t));
+    const topic0 = String(topics[0] ?? "").toLowerCase();
+    if (topic0 !== "day_unlocked" && topic0 !== "dayunlocked") {
+      continue;
+    }
+    const evVaultId = Number(topics[1]);
+    if (evVaultId !== vaultId) {
+      continue;
+    }
+
+    const data = (scValToNative(ev.value) ?? {}) as Record<string, unknown>;
+    const amountStroops = BigInt(
+      (data.amount ?? 0) as string | number | bigint
+    );
+    const remainingStroops = BigInt(
+      (data.remaining_balance ?? 0) as string | number | bigint
+    );
+    const reqBytes = data.request_id as Uint8Array | Buffer | undefined;
+
+    events.push({
+      id: ev.id,
+      ledger: ev.ledger,
+      ledgerClosedAt: ev.ledgerClosedAt,
+      txHash: ev.txHash,
+      vaultId: evVaultId,
+      dayIndex: Number(data.day_index ?? 0),
+      merchant: String(data.merchant ?? ""),
+      amountStroops: amountStroops.toString(),
+      amountXlm: stroopsToXlm(amountStroops),
+      requestIdHex: reqBytes ? Buffer.from(reqBytes).toString("hex") : "",
+      remainingBalanceStroops: remainingStroops.toString(),
+    });
+  }
+
+  return {
+    events,
+    cursor: res.cursor,
+    latestLedger: res.latestLedger,
+  };
+}

@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { chooseMerchant } from "@/lib/agent/curator";
 import { getMerchantBySlug } from "@/lib/merchants/catalog";
 import { getExplorerTxUrl, unlockDayAndPayOnChain } from "@/lib/stellar";
+import { addAuditLog, getUnlockedDays, saveUnlockedDay } from "@/lib/store";
+
+export const maxDuration = 60;
 
 interface X402Challenge {
   protocol: string;
@@ -37,11 +40,16 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 1. Agent decides merchant
+    // Derive baseUrl dynamically for Vercel serverless compatibility
+    const baseUrl = new URL(request.url).origin;
+
+    // 1. Load previously unlocked days so the agent varies surprises across days
+    const previousDays = await getUnlockedDays(body.vaultId);
     const decision = await chooseMerchant({
       recipientName: body.recipientName,
       preferences: body.preferences,
       forcedMerchantSlug: body.forcedMerchantSlug,
+      previousMerchantSlugs: previousDays.map((d) => d.merchantSlug),
     });
 
     const merchant = getMerchantBySlug(decision.slug);
@@ -52,7 +60,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const merchantUrl = `${request.nextUrl.origin}/api/merchants/${merchant.slug}`;
+    const merchantUrl = `${baseUrl}/api/merchants/${merchant.slug}`;
 
     // 2. Request resource -> expect HTTP 402 Payment Required challenge
     const challengeRes = await fetch(merchantUrl, {
@@ -88,8 +96,19 @@ export async function POST(request: NextRequest) {
       requestIdHex: challenge.requestId,
     });
 
-    // 4. If Soroban simulation rejects, return structured 400 for On-Chain Inspector
+    // 4. If Soroban simulation rejects, record audit log and return structured 400
     if (!onChainResult.ok) {
+      await addAuditLog({
+        vaultId: body.vaultId,
+        action: `unlock_day_${body.dayIndex}`,
+        status: "blocked",
+        errorCode: onChainResult.errorCode,
+        errorName: onChainResult.errorName,
+        rawError: onChainResult.rawSimulationError,
+        merchantSlug: merchant.slug,
+        amountStroops: challenge.amountStroops,
+      });
+
       return NextResponse.json(
         {
           blocked: true,
@@ -103,6 +122,7 @@ export async function POST(request: NextRequest) {
           },
           attemptedAmountXlm: challenge.amountXlm,
           agentReasoning: decision.reasoning,
+          requestId: challenge.requestId,
         },
         { status: 400 }
       );
@@ -135,6 +155,26 @@ export async function POST(request: NextRequest) {
         { status: fulfillRes.status }
       );
     }
+
+    await saveUnlockedDay({
+      vaultId: body.vaultId,
+      dayIndex: body.dayIndex,
+      merchantSlug: merchant.slug,
+      amountStroops: challenge.amountStroops,
+      txHash: onChainResult.txHash,
+      requestId: challenge.requestId,
+      agentReasoning: decision.reasoning,
+      surprisePayload: fulfillJson.surprise ?? {},
+    });
+
+    await addAuditLog({
+      vaultId: body.vaultId,
+      action: `unlock_day_${body.dayIndex}`,
+      status: "approved",
+      txHash: onChainResult.txHash,
+      merchantSlug: merchant.slug,
+      amountStroops: challenge.amountStroops,
+    });
 
     return NextResponse.json(
       {

@@ -51,7 +51,7 @@ export async function POST(
       );
     }
 
-    const stored = getPaymentRequest(requestIdHeader);
+    const stored = await getPaymentRequest(requestIdHeader);
     if (!stored) {
       return NextResponse.json(
         { error: "RequestNotFound", message: "Unknown or missing requestId." },
@@ -106,7 +106,7 @@ export async function POST(
       );
     }
 
-    const consumed = consumeRequestAtomically(stored.requestId, txHashHeader);
+    const consumed = await consumeRequestAtomically(stored.requestId, txHashHeader);
     if (!consumed.ok) {
       const status = consumed.reason === "already_consumed" ? 409 : 400;
       return NextResponse.json(
@@ -165,7 +165,7 @@ export async function POST(
 
   const config = getStellarConfig();
   const requestId = crypto.randomBytes(32).toString("hex");
-  const pending = createPendingRequest({
+  const pending = await createPendingRequest({
     requestId,
     slug: merchant.slug,
     vaultId: body.vaultId,
