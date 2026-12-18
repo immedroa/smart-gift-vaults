@@ -12,12 +12,22 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import {
+  type AssetSymbol,
+  MAX_FEE_BPS,
+  USDC_TESTNET_ISSUER,
+  computeFeeSplit,
+  getAssetBySacId,
+  getAssetBySymbol,
+  isAllowedSacId,
+} from "./assets";
+import {
   NETWORK_PASSPHRASE,
   getAgentKeypair,
   getRpcServer,
   getSponsorKeypair,
   getStellarConfig,
   stroopsToXlm,
+  xlmToStroops,
 } from "./config";
 import { parseSorobanError } from "./errors";
 
@@ -26,6 +36,9 @@ export interface VaultState {
   owner: string;
   agent: string;
   token: string;
+  assetSymbol: AssetSymbol;
+  treasury: string;
+  feeBps: number;
   dailyLimitStroops: string;
   dailyLimitXlm: string;
   remainingBalanceStroops: string;
@@ -41,6 +54,9 @@ export interface CreateVaultParams {
   owner?: string;
   agent?: string;
   token?: string;
+  assetSymbol?: AssetSymbol;
+  treasury?: string;
+  feeBps?: number;
   initialDepositStroops: bigint;
   dailyLimitStroops: bigint;
   totalDays: number;
@@ -91,7 +107,17 @@ export type VerifyDayUnlockedResult =
         contractId: string;
         vaultId: number;
         dayIndex: number;
+        token: string;
+        assetSymbol: AssetSymbol;
         merchant: string;
+        treasury: string;
+        feeBps: number;
+        grossAmountStroops: string;
+        merchantAmountStroops: string;
+        feeAmountStroops: string;
+        grossAmount: string;
+        merchantAmount: string;
+        feeAmount: string;
         amountStroops: string;
         requestIdHex: string;
         remainingBalanceStroops: string;
@@ -170,6 +196,41 @@ function decodeContractEvent(event: xdr.ContractEvent) {
   return { contractId, topics, data };
 }
 
+export async function assertUsdcTrustline(
+  accountAddress: string
+): Promise<void> {
+  const res = await fetch(
+    `https://horizon-testnet.stellar.org/accounts/${encodeURIComponent(accountAddress)}`,
+    { cache: "no-store" }
+  );
+  if (res.status === 404) {
+    throw new Error(
+      `Account ${accountAddress} is not funded on Stellar Testnet. Fund it via Friendbot and add a USDC trustline (issuer ${USDC_TESTNET_ISSUER}) before creating a USDC vault.`
+    );
+  }
+  if (!res.ok) {
+    throw new Error(
+      `Unable to verify USDC trustline on Horizon Testnet (${res.status}).`
+    );
+  }
+  const data = (await res.json()) as {
+    balances?: Array<{
+      asset_code?: string;
+      asset_issuer?: string;
+      balance?: string;
+    }>;
+  };
+  const hasTrustline = (data.balances ?? []).some(
+    (b) =>
+      b.asset_code === "USDC" && b.asset_issuer === USDC_TESTNET_ISSUER
+  );
+  if (!hasTrustline) {
+    throw new Error(
+      `Account ${accountAddress} does not have a Testnet USDC trustline (issuer ${USDC_TESTNET_ISSUER}). Add the USDC trustline in your wallet or Stellar Lab, or switch to XLM.`
+    );
+  }
+}
+
 export async function createVaultOnChain(
   params: CreateVaultParams
 ): Promise<CreateVaultResult> {
@@ -179,7 +240,25 @@ export async function createVaultOnChain(
 
   const owner = params.owner ?? config.sponsorPublicKey;
   const agent = params.agent ?? config.agentPublicKey;
-  const token = params.token ?? config.xlmSacId;
+  const token =
+    params.token ??
+    (params.assetSymbol
+      ? getAssetBySymbol(params.assetSymbol).sacId
+      : config.xlmSacId);
+  const treasury = params.treasury ?? config.treasuryAddress;
+  const feeBps = params.feeBps ?? config.defaultFeeBps;
+
+  if (!Number.isInteger(feeBps) || feeBps < 0 || feeBps > MAX_FEE_BPS) {
+    throw new Error(
+      `Invalid feeBps (${feeBps}): must be an integer between 0 and ${MAX_FEE_BPS}.`
+    );
+  }
+  if (!isAllowedSacId(token)) {
+    throw new Error(`Unsupported token SAC address: ${token}`);
+  }
+  if (token === config.usdcSacId) {
+    await assertUsdcTrustline(owner);
+  }
 
   const sourceAccount = await server.getAccount(owner);
   const contract = new Contract(config.contractId);
@@ -193,7 +272,9 @@ export async function createVaultOnChain(
     nativeToScVal(params.dailyLimitStroops, { type: "i128" }),
     nativeToScVal(params.totalDays, { type: "u32" }),
     nativeToScVal(BigInt(params.startTimestamp), { type: "u64" }),
-    xdr.ScVal.scvVec(params.whitelist.map((addr) => new Address(addr).toScVal()))
+    xdr.ScVal.scvVec(params.whitelist.map((addr) => new Address(addr).toScVal())),
+    new Address(treasury).toScVal(),
+    nativeToScVal(feeBps, { type: "u32" })
   );
 
   const tx = new TransactionBuilder(sourceAccount, {
@@ -324,6 +405,15 @@ export async function verifyDayUnlockedTx(
     };
   }
 
+  const vault = await getVaultOnChain(expected.vaultId);
+  if (!isAllowedSacId(vault.token)) {
+    return {
+      verified: false,
+      reason: `Vault #${expected.vaultId} uses unsupported token SAC ${vault.token}`,
+    };
+  }
+  const expectedSplit = computeFeeSplit(expected.amountStroops, vault.feeBps);
+
   const contractEvents = (txRes.events?.contractEventsXdr ?? []).flat();
   for (const rawEvent of contractEvents) {
     const decoded = decodeContractEvent(rawEvent);
@@ -341,7 +431,16 @@ export async function verifyDayUnlockedTx(
     const eventDayIndex = Number(data.day_index);
     const eventToken = String(data.token ?? "");
     const eventMerchant = String(data.merchant ?? "");
-    const eventAmount = BigInt(data.amount as string | number | bigint);
+    const eventTreasury = String(data.treasury ?? "");
+    const eventGross = BigInt(
+      (data.gross_amount ?? data.amount ?? 0) as string | number | bigint
+    );
+    const eventMerchantAmount = BigInt(
+      (data.merchant_amount ?? 0) as string | number | bigint
+    );
+    const eventFeeAmount = BigInt(
+      (data.fee_amount ?? 0) as string | number | bigint
+    );
     const eventReqBytes = data.request_id as Uint8Array | Buffer | undefined;
     const eventReqHex = eventReqBytes
       ? Buffer.from(eventReqBytes).toString("hex").toLowerCase()
@@ -351,18 +450,15 @@ export async function verifyDayUnlockedTx(
     if (
       eventVaultId === expected.vaultId &&
       eventDayIndex === expected.dayIndex &&
-      eventToken === config.xlmSacId &&
+      eventToken === vault.token &&
+      isAllowedSacId(eventToken) &&
       eventMerchant === expected.merchantAddress &&
-      eventAmount === expected.amountStroops &&
+      eventTreasury === vault.treasury &&
+      eventGross === expected.amountStroops &&
+      eventFeeAmount === expectedSplit.feeStroops &&
+      eventMerchantAmount === expectedSplit.merchantStroops &&
       eventReqHex === expected.requestIdHex.toLowerCase()
     ) {
-      const vault = await getVaultOnChain(expected.vaultId);
-      if (vault.token !== config.xlmSacId) {
-        return {
-          verified: false,
-          reason: `Vault #${expected.vaultId} token mismatch: expected ${config.xlmSacId}, got ${vault.token}`,
-        };
-      }
       return {
         verified: true,
         ledger: txRes.ledger,
@@ -370,8 +466,18 @@ export async function verifyDayUnlockedTx(
           contractId: decoded.contractId,
           vaultId: eventVaultId,
           dayIndex: eventDayIndex,
+          token: eventToken,
+          assetSymbol: vault.assetSymbol,
           merchant: eventMerchant,
-          amountStroops: eventAmount.toString(),
+          treasury: eventTreasury,
+          feeBps: vault.feeBps,
+          grossAmountStroops: eventGross.toString(),
+          merchantAmountStroops: eventMerchantAmount.toString(),
+          feeAmountStroops: eventFeeAmount.toString(),
+          grossAmount: stroopsToXlm(eventGross),
+          merchantAmount: stroopsToXlm(eventMerchantAmount),
+          feeAmount: stroopsToXlm(eventFeeAmount),
+          amountStroops: eventGross.toString(),
           requestIdHex: eventReqHex,
           remainingBalanceStroops: eventRemaining.toString(),
         },
@@ -417,12 +523,17 @@ export async function getVaultOnChain(vaultId: number): Promise<VaultState> {
   const remainingBalanceStroops = BigInt(
     raw.remaining_balance as string | number | bigint
   );
+  const token = String(raw.token);
+  const assetSymbol: AssetSymbol = getAssetBySacId(token)?.symbol ?? "XLM";
 
   return {
     vaultId,
     owner: String(raw.owner),
     agent: String(raw.agent),
-    token: String(raw.token),
+    token,
+    assetSymbol,
+    treasury: String(raw.treasury ?? config.treasuryAddress),
+    feeBps: Number(raw.fee_bps ?? 0),
     dailyLimitStroops: dailyLimitStroops.toString(),
     dailyLimitXlm: stroopsToXlm(dailyLimitStroops),
     remainingBalanceStroops: remainingBalanceStroops.toString(),
@@ -550,11 +661,30 @@ export interface OnChainDayUnlockedEvent {
   txHash: string;
   vaultId: number;
   dayIndex: number;
+  token: string;
+  assetSymbol: AssetSymbol;
   merchant: string;
+  treasury: string;
+  grossAmountStroops: string;
+  grossAmount: string;
+  merchantAmountStroops: string;
+  merchantAmount: string;
+  feeAmountStroops: string;
+  feeAmount: string;
   amountStroops: string;
   amountXlm: string;
   requestIdHex: string;
   remainingBalanceStroops: string;
+}
+
+function cursorToLedger(cursor: string): number {
+  try {
+    const toid = cursor.split("-")[0];
+    if (!toid) return 0;
+    return Number(BigInt(toid) >> 32n);
+  } catch {
+    return 0;
+  }
 }
 
 export async function getVaultEventsOnChain(
@@ -562,6 +692,12 @@ export async function getVaultEventsOnChain(
   cursor?: string
 ): Promise<{
   events: OnChainDayUnlockedEvent[];
+  totalGrossVolumeStroops: string;
+  totalGrossVolume: string;
+  totalMerchantPayoutStroops: string;
+  totalMerchantPayout: string;
+  totalProtocolRevenueStroops: string;
+  totalProtocolRevenue: string;
   cursor: string;
   latestLedger: number;
 }> {
@@ -579,28 +715,65 @@ export async function getVaultEventsOnChain(
     ],
   };
 
-  let res: rpc.Api.GetEventsResponse;
+  let allRawEvents: rpc.Api.EventResponse[] = [];
+  let latestCursor = cursor ?? "";
+  let latestLedger = 0;
+
   if (cursor) {
-    res = await server.getEvents({
+    const res = await server.getEvents({
       filters: [filter],
       cursor,
       limit: 100,
     });
+    allRawEvents = res.events;
+    latestCursor = res.cursor;
+    latestLedger = res.latestLedger;
   } else {
     const health = await server.getHealth();
     const startLedger = Math.max(
       health.oldestLedger,
       health.latestLedger - 15000
     );
-    res = await server.getEvents({
+    let res = await server.getEvents({
       filters: [filter],
       startLedger,
       limit: 100,
     });
+    allRawEvents.push(...res.events);
+    latestCursor = res.cursor;
+    latestLedger = res.latestLedger;
+
+    // Soroban RPC getEvents scans at most ~10,000 ledgers per request;
+    // paginate forward via cursor until we reach latestLedger.
+    for (
+      let page = 0;
+      page < 3 &&
+      res.cursor &&
+      allRawEvents.length < 100 &&
+      cursorToLedger(res.cursor) < health.latestLedger;
+      page++
+    ) {
+      const prevCursor = res.cursor;
+      res = await server.getEvents({
+        filters: [filter],
+        cursor: prevCursor,
+        limit: 100,
+      });
+      allRawEvents.push(...res.events);
+      latestCursor = res.cursor;
+      latestLedger = res.latestLedger;
+      if (!res.cursor || res.cursor === prevCursor) {
+        break;
+      }
+    }
   }
 
+  let totalGross = 0n;
+  let totalMerchant = 0n;
+  let totalFee = 0n;
+
   const events: OnChainDayUnlockedEvent[] = [];
-  for (const ev of res.events) {
+  for (const ev of allRawEvents) {
     const topics = ev.topic.map((t) => scValToNative(t));
     const topic0 = String(topics[0] ?? "").toLowerCase();
     if (topic0 !== "day_unlocked" && topic0 !== "dayunlocked") {
@@ -612,13 +785,28 @@ export async function getVaultEventsOnChain(
     }
 
     const data = (scValToNative(ev.value) ?? {}) as Record<string, unknown>;
-    const amountStroops = BigInt(
-      (data.amount ?? 0) as string | number | bigint
+    const token = String(data.token ?? config.xlmSacId);
+    const assetSymbol: AssetSymbol = getAssetBySacId(token)?.symbol ?? "XLM";
+    const grossStroops = BigInt(
+      (data.gross_amount ?? data.amount ?? 0) as string | number | bigint
+    );
+    const feeStroops = BigInt(
+      (data.fee_amount ?? 0) as string | number | bigint
+    );
+    const merchantStroops = BigInt(
+      (data.merchant_amount ?? grossStroops - feeStroops) as
+        | string
+        | number
+        | bigint
     );
     const remainingStroops = BigInt(
       (data.remaining_balance ?? 0) as string | number | bigint
     );
     const reqBytes = data.request_id as Uint8Array | Buffer | undefined;
+
+    totalGross += grossStroops;
+    totalMerchant += merchantStroops;
+    totalFee += feeStroops;
 
     events.push({
       id: ev.id,
@@ -627,9 +815,18 @@ export async function getVaultEventsOnChain(
       txHash: ev.txHash,
       vaultId: evVaultId,
       dayIndex: Number(data.day_index ?? 0),
+      token,
+      assetSymbol,
       merchant: String(data.merchant ?? ""),
-      amountStroops: amountStroops.toString(),
-      amountXlm: stroopsToXlm(amountStroops),
+      treasury: String(data.treasury ?? config.treasuryAddress),
+      grossAmountStroops: grossStroops.toString(),
+      grossAmount: stroopsToXlm(grossStroops),
+      merchantAmountStroops: merchantStroops.toString(),
+      merchantAmount: stroopsToXlm(merchantStroops),
+      feeAmountStroops: feeStroops.toString(),
+      feeAmount: stroopsToXlm(feeStroops),
+      amountStroops: grossStroops.toString(),
+      amountXlm: stroopsToXlm(grossStroops),
       requestIdHex: reqBytes ? Buffer.from(reqBytes).toString("hex") : "",
       remainingBalanceStroops: remainingStroops.toString(),
     });
@@ -637,7 +834,67 @@ export async function getVaultEventsOnChain(
 
   return {
     events,
-    cursor: res.cursor,
-    latestLedger: res.latestLedger,
+    totalGrossVolumeStroops: totalGross.toString(),
+    totalGrossVolume: stroopsToXlm(totalGross),
+    totalMerchantPayoutStroops: totalMerchant.toString(),
+    totalMerchantPayout: stroopsToXlm(totalMerchant),
+    totalProtocolRevenueStroops: totalFee.toString(),
+    totalProtocolRevenue: stroopsToXlm(totalFee),
+    cursor: latestCursor,
+    latestLedger,
   };
+}
+
+export async function simulateInvalidFeeAttackOnChain(): Promise<{
+  blocked: boolean;
+  attemptedFeeBps: number;
+  maxFeeBps: number;
+  errorCode: number | null;
+  errorName: string;
+  rawSimulationError: string;
+}> {
+  const config = getStellarConfig();
+  const server = getRpcServer();
+  const sourceAccount = new Account(config.sponsorPublicKey, "0");
+  const contract = new Contract(config.contractId);
+  const attemptedFeeBps = MAX_FEE_BPS + 1; // 501 bps (5.01% > 5.00% hard cap)
+
+  const op = contract.call(
+    "create_vault",
+    new Address(config.sponsorPublicKey).toScVal(),
+    new Address(config.agentPublicKey).toScVal(),
+    new Address(config.xlmSacId).toScVal(),
+    nativeToScVal(xlmToStroops("480"), { type: "i128" }),
+    nativeToScVal(xlmToStroops("40"), { type: "i128" }),
+    nativeToScVal(12, { type: "u32" }),
+    nativeToScVal(BigInt(Math.floor(Date.now() / 1000)), { type: "u64" }),
+    xdr.ScVal.scvVec([new Address(config.merchantAddresses.coffee).toScVal()]),
+    new Address(config.treasuryAddress).toScVal(),
+    nativeToScVal(attemptedFeeBps, { type: "u32" })
+  );
+
+  const tx = new TransactionBuilder(sourceAccount, {
+    fee: "100000",
+    networkPassphrase: NETWORK_PASSPHRASE,
+  })
+    .addOperation(op)
+    .setTimeout(30)
+    .build();
+
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim)) {
+    const parsed = parseSorobanError(sim.error);
+    return {
+      blocked: true,
+      attemptedFeeBps,
+      maxFeeBps: MAX_FEE_BPS,
+      errorCode: parsed.errorCode,
+      errorName: parsed.errorName,
+      rawSimulationError: parsed.rawSimulationError,
+    };
+  }
+
+  throw new Error(
+    `Expected create_vault with fee_bps=${attemptedFeeBps} to fail with InvalidFeeBps, but simulation succeeded!`
+  );
 }

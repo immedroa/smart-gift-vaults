@@ -9,6 +9,7 @@ import {
   xlmToStroops,
 } from "@/lib/stellar";
 import { addAuditLog, saveVaultMetadata } from "@/lib/store";
+import { VAULT_PROFILES, normalizeVaultProfile } from "@/lib/vaults/profiles";
 
 export const maxDuration = 60;
 
@@ -34,6 +35,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    let body: { vaultProfile?: string } = {};
+    try {
+      body = (await request.json()) as { vaultProfile?: string };
+    } catch {
+      body = {};
+    }
+    const profileKey = normalizeVaultProfile(body.vaultProfile);
+    const profile = VAULT_PROFILES[profileKey];
+
     const config = getStellarConfig();
     const sponsorBalance = await getXlmSacBalance(config.sponsorPublicKey);
     if (sponsorBalance < xlmToStroops("485")) {
@@ -55,6 +65,9 @@ export async function POST(request: NextRequest) {
       owner: config.sponsorPublicKey,
       agent: config.agentPublicKey,
       token: config.xlmSacId,
+      assetSymbol: "XLM",
+      treasury: config.treasuryAddress,
+      feeBps: config.defaultFeeBps,
       initialDepositStroops,
       dailyLimitStroops: xlmToStroops("40"),
       totalDays: 12,
@@ -73,12 +86,11 @@ export async function POST(request: NextRequest) {
 
     await saveVaultMetadata({
       vaultId: result.vaultId,
-      title: "Couples' Advent Gift Vault — Live Demo",
-      occasion: "Advent Calendar",
-      senderName: "Alex",
-      recipientName: "Maya",
-      preferences:
-        "Specialty espresso in the morning, handwritten romantic notes, and thoughtful daily surprises.",
+      title: profile.demoTitle,
+      occasion: profile.occasion,
+      senderName: profile.senderName,
+      recipientName: profile.recipientName,
+      preferences: profile.preferences,
       ownerAddress: config.sponsorPublicKey,
       createTxHash: result.txHash,
     });
@@ -96,6 +108,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         vaultId: result.vaultId,
+        vaultProfile: profileKey,
         txHash: result.txHash,
         contractId: config.contractId,
         explorerUrl: getExplorerTxUrl(result.txHash),

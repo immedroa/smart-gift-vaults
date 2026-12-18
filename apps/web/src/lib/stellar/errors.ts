@@ -11,6 +11,7 @@ export const VAULT_ERROR_MAP: Record<number, string> = {
   10: "MerchantNotWhitelisted",
   11: "RequestAlreadyUsed",
   12: "ArithmeticOverflow",
+  13: "InvalidFeeBps",
 };
 
 export interface ParsedSorobanError {

@@ -4,7 +4,13 @@ import { chooseMerchant } from "@/lib/agent/curator";
 import { getMerchantBySlug } from "@/lib/merchants/catalog";
 import { checkRateLimit } from "@/lib/security/rate-limit";
 import { getExplorerTxUrl, unlockDayAndPayOnChain } from "@/lib/stellar";
-import { addAuditLog, getUnlockedDays, saveUnlockedDay } from "@/lib/store";
+import {
+  addAuditLog,
+  getUnlockedDays,
+  getVaultMetadata,
+  saveUnlockedDay,
+} from "@/lib/store";
+import { normalizeVaultProfile } from "@/lib/vaults/profiles";
 
 export const maxDuration = 60;
 
@@ -48,6 +54,7 @@ export async function POST(request: NextRequest) {
       recipientName?: string;
       preferences?: string;
       forcedMerchantSlug?: string;
+      vaultProfile?: string;
     };
 
     if (typeof body.vaultId !== "number" || typeof body.dayIndex !== "number") {
@@ -60,13 +67,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 1. Load previously unlocked days so the agent varies surprises across days
-    const previousDays = await getUnlockedDays(body.vaultId);
+    // 1. Load previously unlocked days & metadata so the agent varies surprises and respects vaultProfile
+    const [previousDays, metadata] = await Promise.all([
+      getUnlockedDays(body.vaultId),
+      getVaultMetadata(body.vaultId),
+    ]);
+    const vaultProfile = normalizeVaultProfile(
+      body.vaultProfile ?? metadata?.occasion
+    );
     const decision = await chooseMerchant({
       recipientName: body.recipientName,
       preferences: body.preferences,
       forcedMerchantSlug: body.forcedMerchantSlug,
       previousMerchantSlugs: previousDays.map((d) => d.merchantSlug),
+      vaultProfile,
     });
 
     const merchant = getMerchantBySlug(decision.slug);

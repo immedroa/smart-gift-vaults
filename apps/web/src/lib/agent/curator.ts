@@ -4,6 +4,7 @@ import {
   CURATABLE_MERCHANT_SLUGS,
   MerchantSlug,
 } from "@/lib/merchants/catalog";
+import { VAULT_PROFILES, type VaultProfile } from "@/lib/vaults/profiles";
 
 export interface CuratorDecision {
   slug: MerchantSlug;
@@ -19,6 +20,7 @@ export async function chooseMerchant(input: {
   preferences?: string;
   forcedMerchantSlug?: string;
   previousMerchantSlugs?: string[];
+  vaultProfile?: VaultProfile;
 }): Promise<CuratorDecision> {
   if (input.forcedMerchantSlug && VALID_SLUGS.has(input.forcedMerchantSlug)) {
     return {
@@ -28,8 +30,9 @@ export async function chooseMerchant(input: {
     };
   }
 
-  const prefs = input.preferences?.trim() || "";
-  const recipient = input.recipientName?.trim() || "your partner";
+  const profile = VAULT_PROFILES[input.vaultProfile ?? "gift"];
+  const prefs = input.preferences?.trim() || profile.preferences;
+  const recipient = input.recipientName?.trim() || profile.recipientName;
   const previousSlugs = (input.previousMerchantSlugs ?? []).filter(Boolean);
   const lastSlug =
     previousSlugs.length > 0
@@ -47,20 +50,21 @@ export async function chooseMerchant(input: {
       const ai = new GoogleGenAI({ apiKey });
       const historyNote =
         previousSlugs.length > 0
-          ? `Merchants already unlocked in previous days of this vault (in order): [${previousSlugs.join(", ")}]. Most recent: "${lastSlug}". IMPORTANT: Vary surprises across days—do NOT repeat "${lastSlug}" back-to-back and prefer unused merchants from the list.`
+          ? `Merchants already unlocked in previous days of this vault (in order): [${previousSlugs.join(", ")}]. Most recent: "${lastSlug}". IMPORTANT: Vary purchases across days—do NOT repeat "${lastSlug}" back-to-back and prefer unused merchants from the list.`
           : `No previous days have been unlocked in this vault yet.`;
 
       const prompt = [
-        `You are the AI Gift Curator for Smart Gift Vaults.`,
-        `Choose EXACTLY one of these 6 whitelisted merchants within the 40 XLM daily limit for ${recipient}:`,
-        `"poem" (AI Love Letter & Custom Card, 5 XLM),`,
-        `"ai-credits" (AI Compute Token Pack, 12 XLM),`,
-        `"depin-data" (DePIN 1GB eSIM / Storage Pass, 16 XLM),`,
-        `"coffee" (Specialty Coffee Voucher, 28 XLM),`,
-        `"dessert" (Artisan Dessert Voucher, 32 XLM),`,
-        `"streaming" (Digital Movie Rental / Indie Pass, 40 XLM).`,
+        `You are the AI Curator for Smart Gift Vaults (Profile: ${profile.label}).`,
+        `Context: ${profile.curatorContext}`,
+        `Choose EXACTLY one of these 6 whitelisted merchants within the daily limit for ${recipient}:`,
+        `"poem" (AI Love Letter & Custom Card, 5 units),`,
+        `"ai-credits" (AI Compute Token Pack, 12 units),`,
+        `"depin-data" (DePIN 1GB eSIM / Storage Pass, 16 units),`,
+        `"coffee" (Specialty Coffee Voucher, 28 units),`,
+        `"dessert" (Artisan Dessert Voucher, 32 units),`,
+        `"streaming" (Digital Movie Rental / Indie Pass, 40 units).`,
         prefs
-          ? `Recipient preferences: "${prefs}".`
+          ? `Preferences: "${prefs}".`
           : `No specific preferences provided.`,
         historyNote,
         `Respond ONLY with valid JSON in this exact format: {"slug":"poem"|"ai-credits"|"depin-data"|"coffee"|"dessert"|"streaming","reasoning":"short concise reason in natural English"}`,
@@ -98,24 +102,28 @@ export async function chooseMerchant(input: {
     }
   }
 
-  // Deterministic fallback: prefer an unused merchant, never repeat lastSlug back-to-back
+  // Deterministic fallback: prefer an unused merchant ordered by vault profile
   const used = new Set(previousSlugs);
-  const nextUnused = CURATABLE_MERCHANT_SLUGS.find(
+  const orderedSlugs =
+    profile.preferredSlugs.length > 0
+      ? profile.preferredSlugs
+      : CURATABLE_MERCHANT_SLUGS;
+  const nextUnused = orderedSlugs.find(
     (s) => !used.has(s) && s !== lastSlug
   );
   if (nextUnused) {
     return {
       slug: nextUnused,
-      reasoning: `Selected ${nextUnused} to give ${recipient} a fresh, varied surprise within the daily vault limit.`,
+      reasoning: `Selected ${nextUnused} (${profile.label}) for ${recipient} within the daily vault limit.`,
       decidedBy: "deterministic",
     };
   }
 
   const alternate =
-    CURATABLE_MERCHANT_SLUGS.find((s) => s !== lastSlug) ?? "coffee";
+    orderedSlugs.find((s) => s !== lastSlug) ?? "coffee";
   return {
     slug: alternate,
-    reasoning: `Selected ${alternate} to vary today's surprise for ${recipient} within the daily limit.`,
+    reasoning: `Selected ${alternate} (${profile.label}) to vary today's purchase for ${recipient} within the daily limit.`,
     decidedBy: "deterministic",
   };
 }

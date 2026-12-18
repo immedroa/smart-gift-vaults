@@ -4,7 +4,11 @@ import {
   generateMerchantSurprise,
   getMerchantBySlug,
 } from "@/lib/merchants/catalog";
-import { getStellarConfig, verifyDayUnlockedTx } from "@/lib/stellar";
+import {
+  getStellarConfig,
+  getVaultOnChain,
+  verifyDayUnlockedTx,
+} from "@/lib/stellar";
 import {
   consumeRequestAtomically,
   createPendingRequest,
@@ -148,6 +152,12 @@ export async function POST(
         ledger: verification.ledger,
         amountXlm: stored.amountXlm,
         amountStroops: stored.amountStroops,
+        grossAmount: verification.event.grossAmount,
+        merchantAmount: verification.event.merchantAmount,
+        feeAmount: verification.event.feeAmount,
+        feeBps: verification.event.feeBps,
+        treasury: verification.event.treasury,
+        assetSymbol: verification.event.assetSymbol,
         verifiedOnChain: true,
       },
     };
@@ -157,6 +167,12 @@ export async function POST(
         network: caip2Network,
         requestId: stored.requestId,
         ledger: verification.ledger,
+        grossAmount: verification.event.grossAmount,
+        merchantAmount: verification.event.merchantAmount,
+        feeAmount: verification.event.feeAmount,
+        feeBps: verification.event.feeBps,
+        treasury: verification.event.treasury,
+        assetSymbol: verification.event.assetSymbol,
         verifiedOnChain: true,
       })
     ).toString("base64");
@@ -194,11 +210,28 @@ export async function POST(
     amountXlm: merchant.amountXlm,
   });
 
+  let vaultAssetId = config.xlmSacId;
+  let assetSymbol = "XLM";
+  let feeBps = config.defaultFeeBps;
+  let treasury = config.treasuryAddress;
+  try {
+    const vault = await getVaultOnChain(body.vaultId);
+    vaultAssetId = vault.token;
+    assetSymbol = vault.assetSymbol;
+    feeBps = vault.feeBps;
+    treasury = vault.treasury;
+  } catch {
+    // Keep defaults if vault does not exist yet (e.g. negative simulation)
+  }
+
   const challengePayload = {
     protocol: "x402-soroban-vault",
     network: caip2Network,
     contractId: config.contractId,
-    asset: config.xlmSacId,
+    asset: vaultAssetId,
+    assetSymbol,
+    treasury,
+    feeBps,
     merchantAddress: merchant.address,
     amountStroops: pending.amountStroops,
     amountXlm: pending.amountXlm,

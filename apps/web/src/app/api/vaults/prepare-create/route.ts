@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  type AssetSymbol,
+  MAX_FEE_BPS,
   createVaultOnChain,
+  getAssetBySymbol,
   getStellarConfig,
   xlmToStroops,
 } from "@/lib/stellar";
@@ -14,6 +17,9 @@ export async function POST(request: NextRequest) {
       totalDays?: number;
       startTimestamp?: number;
       whitelist?: string[];
+      assetSymbol?: string;
+      treasury?: string;
+      feeBps?: number;
     };
 
     if (!body.ownerAddress || !body.ownerAddress.startsWith("G")) {
@@ -27,6 +33,15 @@ export async function POST(request: NextRequest) {
     if (!Number.isInteger(totalDays) || totalDays < 1 || totalDays > 32) {
       return NextResponse.json(
         { error: "InvalidTotalDays", message: "totalDays must be between 1 and 32." },
+        { status: 400 }
+      );
+    }
+
+    const assetSymbol: AssetSymbol =
+      body.assetSymbol === "USDC" ? "USDC" : "XLM";
+    if (body.assetSymbol && body.assetSymbol !== "XLM" && body.assetSymbol !== "USDC") {
+      return NextResponse.json(
+        { error: "UnsupportedAsset", message: "assetSymbol must be 'XLM' or 'USDC'." },
         { status: 400 }
       );
     }
@@ -45,6 +60,26 @@ export async function POST(request: NextRequest) {
     }
 
     const config = getStellarConfig();
+    const treasury = body.treasury?.trim() || config.treasuryAddress;
+    if (!treasury.startsWith("G")) {
+      return NextResponse.json(
+        { error: "InvalidTreasury", message: "Valid Stellar G... treasury address required." },
+        { status: 400 }
+      );
+    }
+
+    const feeBps =
+      body.feeBps !== undefined ? Number(body.feeBps) : config.defaultFeeBps;
+    if (!Number.isInteger(feeBps) || feeBps < 0 || feeBps > MAX_FEE_BPS) {
+      return NextResponse.json(
+        {
+          error: "InvalidFeeBps",
+          message: `feeBps must be an integer between 0 and ${MAX_FEE_BPS} (5.00%).`,
+        },
+        { status: 400 }
+      );
+    }
+
     const whitelist =
       Array.isArray(body.whitelist) && body.whitelist.length > 0
         ? body.whitelist
@@ -55,10 +90,15 @@ export async function POST(request: NextRequest) {
         ? body.startTimestamp
         : Math.floor(Date.now() / 1000) - 60;
 
+    const selectedAsset = getAssetBySymbol(assetSymbol);
+
     const prepared = await createVaultOnChain({
       owner: body.ownerAddress,
       agent: config.agentPublicKey,
-      token: config.xlmSacId,
+      token: selectedAsset.sacId,
+      assetSymbol,
+      treasury,
+      feeBps,
       initialDepositStroops,
       dailyLimitStroops,
       totalDays,
