@@ -11,6 +11,13 @@ import {
   Wallet,
 } from "lucide-react";
 import { useWallet } from "@/components/wallet/WalletProvider";
+import {
+  type AssetSymbol,
+  MAX_FEE_BPS,
+  USDC_TESTNET_ISSUER,
+  getSupportedAssets,
+} from "@/lib/stellar/assets";
+import { VAULT_PROFILES, type VaultProfile } from "@/lib/vaults/profiles";
 
 interface PublicMerchant {
   slug: string;
@@ -25,14 +32,26 @@ const OCCASIONS = [
   "Advent Calendar",
   "Birthday",
   "Anniversary",
+  "Team Stipend",
+  "AI Agent Budget",
   "Travel / Allowance",
 ];
+
+const DEFAULT_TREASURY =
+  process.env.NEXT_PUBLIC_TREASURY_ADDRESS?.trim() ||
+  "GCNKG3TOB4VJZ3JASTENQIPO4NPTCLAYVORQHW4AUFFCL3LFLGIBQTAC";
 
 export default function CreateVaultPage() {
   const router = useRouter();
   const { address, connect, signTransaction } = useWallet();
+  const supportedAssets = getSupportedAssets();
 
   const [merchants, setMerchants] = useState<PublicMerchant[]>([]);
+  const [vaultProfile, setVaultProfile] = useState<VaultProfile>("gift");
+  const [assetSymbol, setAssetSymbol] = useState<AssetSymbol>("XLM");
+  const [feeBps, setFeeBps] = useState<number>(100);
+  const [treasuryAddress, setTreasuryAddress] =
+    useState<string>(DEFAULT_TREASURY);
   const [selectedSlugs, setSelectedSlugs] = useState<string[]>([
     "poem",
     "ai-credits",
@@ -67,9 +86,25 @@ export default function CreateVaultPage() {
             data.merchants.filter((m: PublicMerchant) => m.slug !== "shady")
           );
         }
+        if (typeof data.treasuryAddress === "string") {
+          setTreasuryAddress(data.treasuryAddress);
+        }
+        if (typeof data.defaultFeeBps === "number") {
+          setFeeBps(data.defaultFeeBps);
+        }
       })
       .catch(() => {});
   }, []);
+
+  function applyProfile(next: VaultProfile) {
+    setVaultProfile(next);
+    const cfg = VAULT_PROFILES[next];
+    setTitle(cfg.demoTitle.replace(" — Live Demo", ""));
+    setOccasion(cfg.occasion);
+    setSenderName(cfg.senderName);
+    setRecipientName(cfg.recipientName);
+    setPreferences(cfg.preferences);
+  }
 
   function toggleMerchant(slug: string) {
     setSelectedSlugs((prev) =>
@@ -111,6 +146,9 @@ export default function CreateVaultPage() {
           dailyLimitXlm,
           totalDays,
           whitelist,
+          assetSymbol,
+          feeBps,
+          treasury: treasuryAddress,
         }),
       });
       const prepData = await prepRes.json();
@@ -155,7 +193,11 @@ export default function CreateVaultPage() {
     setSubmitting(true);
     setStatusMsg("Creating sponsored demo vault on Testnet (480 XLM)…");
     try {
-      const res = await fetch("/api/demo/create-vault", { method: "POST" });
+      const res = await fetch("/api/demo/create-vault", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vaultProfile }),
+      });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.message || "Failed to create demo vault");
@@ -187,6 +229,102 @@ export default function CreateVaultPage() {
         onSubmit={(e) => void handleWalletCreate(e)}
         className="space-y-6 rounded-3xl border border-stone-800 bg-[#14110f] p-6 sm:p-8"
       >
+        {/* Vault Profile Selector */}
+        <div>
+          <label className="block text-xs font-medium text-stone-300">
+            Vault Profile
+          </label>
+          <div className="mt-2 grid gap-2 sm:grid-cols-3">
+            {(["gift", "stipend", "agent"] as VaultProfile[]).map((p) => {
+              const active = vaultProfile === p;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => applyProfile(p)}
+                  className={`rounded-2xl border px-3.5 py-2.5 text-left transition ${
+                    active
+                      ? "border-amber-500/60 bg-amber-500/10 text-amber-200"
+                      : "border-stone-800 bg-stone-950/70 text-stone-300 hover:border-stone-700"
+                  }`}
+                >
+                  <span className="block text-xs font-semibold">
+                    {VAULT_PROFILES[p].label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Asset SAC Selector & Protocol Fee */}
+        <div className="grid gap-4 rounded-2xl border border-stone-800/90 bg-stone-950/60 p-4 sm:grid-cols-2">
+          <div>
+            <label className="block text-xs font-medium text-stone-300">
+              Settlement Asset (Soroban SAC)
+            </label>
+            <div className="mt-2 flex gap-2">
+              {supportedAssets.map((asset) => {
+                const active = assetSymbol === asset.symbol;
+                return (
+                  <button
+                    key={asset.symbol}
+                    type="button"
+                    onClick={() => setAssetSymbol(asset.symbol)}
+                    className={`flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      active
+                        ? "border-amber-500/60 bg-amber-500/15 text-amber-200"
+                        : "border-stone-800 bg-stone-900 text-stone-400 hover:text-stone-200"
+                    }`}
+                  >
+                    {asset.symbol}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1.5 truncate font-mono text-[10px] text-stone-500">
+              SAC: {supportedAssets.find((a) => a.symbol === assetSymbol)?.sacId}
+            </p>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between">
+              <label className="block text-xs font-medium text-stone-300">
+                Protocol Fee (0–{MAX_FEE_BPS} bps)
+              </label>
+              <span className="font-mono text-[11px] text-amber-300">
+                {(feeBps / 100).toFixed(2)}%
+              </span>
+            </div>
+            <input
+              type="number"
+              min={0}
+              max={MAX_FEE_BPS}
+              step={10}
+              value={feeBps}
+              onChange={(e) =>
+                setFeeBps(
+                  Math.max(0, Math.min(MAX_FEE_BPS, Number(e.target.value) || 0))
+                )
+              }
+              className="mt-2 w-full rounded-xl border border-stone-800 bg-stone-950 px-3 py-2 font-mono text-xs text-stone-100 outline-none focus:border-amber-500/60"
+            />
+            <p className="mt-1.5 truncate font-mono text-[10px] text-stone-500">
+              Treasury: {treasuryAddress}
+            </p>
+          </div>
+
+          {assetSymbol === "USDC" && (
+            <div className="sm:col-span-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[11px] leading-relaxed text-amber-200">
+              <strong>Testnet USDC Trustline Required:</strong> Owner,
+              merchants, and treasury accounts must hold a Circle Testnet USDC
+              trustline (issuer{" "}
+              <code className="font-mono">{USDC_TESTNET_ISSUER.slice(0, 8)}…{USDC_TESTNET_ISSUER.slice(-6)}</code>
+              ) before creating or settling a USDC vault.
+            </div>
+          )}
+        </div>
+
         <div className="grid gap-5 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label className="block text-xs font-medium text-stone-300">
@@ -271,7 +409,7 @@ export default function CreateVaultPage() {
 
           <div>
             <label className="block text-xs font-medium text-stone-300">
-              Daily Limit (XLM)
+              Daily Limit ({assetSymbol})
             </label>
             <input
               type="number"
@@ -286,7 +424,7 @@ export default function CreateVaultPage() {
 
           <div>
             <label className="block text-xs font-medium text-stone-300">
-              Initial Deposit (XLM)
+              Initial Deposit ({assetSymbol})
             </label>
             <input
               type="number"

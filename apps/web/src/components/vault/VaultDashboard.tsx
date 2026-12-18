@@ -16,7 +16,9 @@ import {
   Wallet,
 } from "lucide-react";
 import { useWallet } from "@/components/wallet/WalletProvider";
+import { computeFeeSplit } from "@/lib/stellar/assets";
 import { stroopsToXlm } from "@/lib/stellar/format";
+import { VAULT_PROFILES, normalizeVaultProfile } from "@/lib/vaults/profiles";
 import { OnChainInspector } from "./OnChainInspector";
 import type { UnlockedDayItem, VaultBundle } from "./types";
 
@@ -99,6 +101,7 @@ export function VaultDashboard({ vaultId }: { vaultId: number }) {
           recipientName: bundle.metadata?.recipientName ?? undefined,
           preferences: bundle.metadata?.preferences ?? undefined,
           forcedMerchantSlug: choice === "auto" ? undefined : choice,
+          vaultProfile: normalizeVaultProfile(bundle.metadata?.occasion),
         }),
       });
       const data = await res.json();
@@ -199,6 +202,10 @@ export function VaultDashboard({ vaultId }: { vaultId: number }) {
   }
 
   const { vault, metadata, unlockedDays } = bundle;
+  const vaultProfile = normalizeVaultProfile(metadata?.occasion);
+  const profileLabel = VAULT_PROFILES[vaultProfile].label;
+  const assetSymbol = vault.assetSymbol ?? "XLM";
+  const feeBps = vault.feeBps ?? 0;
   const nowSec = Math.floor(Date.now() / 1000);
   const unlockedWindowCount =
     nowSec >= vault.startTimestamp
@@ -224,7 +231,13 @@ export function VaultDashboard({ vaultId }: { vaultId: number }) {
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-0.5 text-xs font-medium text-amber-200">
-                {metadata?.occasion || "Soroban Vault"}
+                {profileLabel}
+              </span>
+              <span className="rounded-full border border-stone-700 bg-stone-900 px-2.5 py-0.5 font-mono text-[11px] font-medium text-stone-200">
+                {assetSymbol}
+              </span>
+              <span className="rounded-full border border-amber-500/25 bg-amber-500/5 px-2.5 py-0.5 font-mono text-[11px] font-medium text-amber-300">
+                {(feeBps / 100).toFixed(2)}% Fee
               </span>
               <span className="font-mono text-xs text-stone-400">
                 Vault #{vault.vaultId}
@@ -258,7 +271,7 @@ export function VaultDashboard({ vaultId }: { vaultId: number }) {
                 On-Chain Balance
               </p>
               <p className="mt-1 font-mono text-lg font-semibold text-amber-300">
-                {vault.remainingBalanceXlm} XLM
+                {vault.remainingBalanceXlm} {assetSymbol}
               </p>
             </div>
             <div className="rounded-2xl border border-stone-800 bg-stone-950/70 px-4 py-3">
@@ -266,7 +279,7 @@ export function VaultDashboard({ vaultId }: { vaultId: number }) {
                 Daily Limit
               </p>
               <p className="mt-1 font-mono text-lg font-semibold text-stone-100">
-                {vault.dailyLimitXlm} XLM
+                {vault.dailyLimitXlm} {assetSymbol}
               </p>
             </div>
             <div className="rounded-2xl border border-stone-800 bg-stone-950/70 px-4 py-3">
@@ -448,22 +461,39 @@ export function VaultDashboard({ vaultId }: { vaultId: number }) {
                       )}
                     </div>
 
-                    {unlockedRecord?.txHash && (
-                      <div className="mt-4 flex items-center justify-between border-t border-stone-800/80 pt-3 text-[11px]">
-                        <span className="font-mono text-stone-400">
-                          {stroopsToXlm(unlockedRecord.amountStroops)} XLM
-                        </span>
-                        <a
-                          href={`https://stellar.expert/explorer/testnet/tx/${unlockedRecord.txHash}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-amber-300 hover:underline"
-                        >
-                          Stellar.expert
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                      </div>
-                    )}
+                    {unlockedRecord?.txHash && (() => {
+                      const split = computeFeeSplit(
+                        BigInt(unlockedRecord.amountStroops),
+                        feeBps
+                      );
+                      const grossStr = stroopsToXlm(split.grossStroops);
+                      const merchantStr = stroopsToXlm(split.merchantStroops);
+                      const feeStr = stroopsToXlm(split.feeStroops);
+                      return (
+                        <div className="mt-4 space-y-2 border-t border-stone-800/80 pt-3 text-[11px]">
+                          {feeBps > 0 && (
+                            <p className="font-mono text-[10px] text-emerald-300/90">
+                              {grossStr} {assetSymbol} → {merchantStr} merchant +{" "}
+                              {feeStr} treasury ({(feeBps / 100).toFixed(2)}%)
+                            </p>
+                          )}
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono text-stone-400">
+                              {grossStr} {assetSymbol}
+                            </span>
+                            <a
+                              href={`https://stellar.expert/explorer/testnet/tx/${unlockedRecord.txHash}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-amber-300 hover:underline"
+                            >
+                              Stellar.expert
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               }
@@ -544,12 +574,12 @@ export function VaultDashboard({ vaultId }: { vaultId: number }) {
                       ) : choice === "coffee" ? (
                         <>
                           <Coffee className="h-3.5 w-3.5" />
-                          Open Surprise with AI Agent
+                          {VAULT_PROFILES[vaultProfile].actionLabel}
                         </>
                       ) : (
                         <>
                           <Sparkles className="h-3.5 w-3.5" />
-                          Open Surprise with AI Agent
+                          {VAULT_PROFILES[vaultProfile].actionLabel}
                         </>
                       )}
                     </button>

@@ -12,6 +12,7 @@ export interface VaultProfileConfig {
   preferences: string;
   preferredSlugs: MerchantSlug[];
   curatorContext: string;
+  actionLabel: string;
 }
 
 export const VAULT_PROFILES: Record<VaultProfile, VaultProfileConfig> = {
@@ -27,6 +28,7 @@ export const VAULT_PROFILES: Record<VaultProfile, VaultProfileConfig> = {
     preferredSlugs: ["poem", "coffee", "dessert", "streaming", "ai-credits", "depin-data"],
     curatorContext:
       "Curating thoughtful lifestyle gifts and romantic surprises for a partner.",
+    actionLabel: "Open Surprise with AI Agent",
   },
   stipend: {
     id: "stipend",
@@ -40,6 +42,7 @@ export const VAULT_PROFILES: Record<VaultProfile, VaultProfileConfig> = {
     preferredSlugs: ["coffee", "dessert", "ai-credits", "streaming", "depin-data", "poem"],
     curatorContext:
       "Allocating daily remote-workplace perks and productivity stipends within the company policy cap.",
+    actionLabel: "Claim Perk with AI Agent",
   },
   agent: {
     id: "agent",
@@ -53,6 +56,7 @@ export const VAULT_PROFILES: Record<VaultProfile, VaultProfileConfig> = {
     preferredSlugs: ["ai-credits", "depin-data", "coffee", "streaming", "dessert", "poem"],
     curatorContext:
       "Procuring autonomous machine-to-machine HTTP 402 resources (compute, connectivity, data) within strict on-chain spend limits.",
+    actionLabel: "Execute AI Agent Payment",
   },
 };
 

@@ -1,7 +1,11 @@
 import {
+  Bot,
+  Briefcase,
   Clock,
+  Coins,
   ExternalLink,
   Gift,
+  Layers,
   ShieldCheck,
   Store,
   Zap,
@@ -143,6 +147,125 @@ export default function HomePage() {
                 </div>
               );
             })}
+          </div>
+        </div>
+      </section>
+
+      {/* Beyond Advent: Same Contract, Three Markets */}
+      <section className="border-t border-stone-800/80 py-14">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
+          <div className="mb-8 flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-amber-400/90">
+                Same Soroban Contract, Three Markets
+              </p>
+              <h2 className="mt-1 font-serif text-2xl font-semibold text-stone-100 sm:text-3xl">
+                Beyond Advent: Bounded AI Commerce on Stellar
+              </h2>
+            </div>
+            <p className="text-xs text-stone-400">
+              Live on Testnet today · Mainnet USDC via SAC ready
+            </p>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-3">
+            <div className="rounded-2xl border border-stone-800/90 bg-[#14110f] p-5">
+              <div className="flex items-center justify-between">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/10 text-amber-300">
+                  <Gift className="h-4 w-4" />
+                </span>
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                  Live on Testnet · B2C
+                </span>
+              </div>
+              <h3 className="mt-4 font-serif text-lg font-semibold text-stone-100">
+                Programmable Gifting
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed text-stone-400">
+                Advent calendars, birthdays, and travel allowances with 24h
+                time-locks, daily caps, and AI-curated experiences.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-stone-800/90 bg-[#14110f] p-5">
+              <div className="flex items-center justify-between">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/10 text-amber-300">
+                  <Briefcase className="h-4 w-4" />
+                </span>
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-medium text-emerald-300">
+                  Live on Testnet · B2B
+                </span>
+              </div>
+              <h3 className="mt-4 font-serif text-lg font-semibold text-stone-100">
+                Corporate Team Stipends
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed text-stone-400">
+                Policy-enforced daily remote perks—coffee, meals, and AI
+                compute—with instant owner pause and clawback.
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-stone-800/90 bg-[#14110f] p-5">
+              <div className="flex items-center justify-between">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-500/10 text-amber-300">
+                  <Bot className="h-4 w-4" />
+                </span>
+                <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 text-[10px] font-medium text-amber-200">
+                  Live Testnet · Mainnet USDC Path
+                </span>
+              </div>
+              <h3 className="mt-4 font-serif text-lg font-semibold text-stone-100">
+                AI Agent HTTP 402 Budgets
+              </h3>
+              <p className="mt-2 text-xs leading-relaxed text-stone-400">
+                Autonomous compute and DePIN micro-purchases settled over HTTP
+                402 without risking unrestricted wallet keys.
+              </p>
+            </div>
+          </div>
+
+          {/* Compact 3-column economics & Stellar advantages strip */}
+          <div className="mt-6 grid gap-4 rounded-2xl border border-stone-800/80 bg-stone-950/60 p-5 md:grid-cols-3">
+            <div className="flex gap-3">
+              <Coins className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <div>
+                <p className="text-xs font-semibold text-stone-100">
+                  Live On-Chain Revenue Model
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-stone-400">
+                  1.00% Merchant Discount Rate (<code className="font-mono text-amber-200">fee_bps = 100</code>, hardcoded{" "}
+                  <code className="font-mono text-amber-200">500 bps</code> ceiling) split atomically inside{" "}
+                  <code className="font-mono">unlock_day_and_pay</code> to protocol treasury—verifiable on Stellar.expert.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-3">
+              <Zap className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <div>
+                <p className="text-xs font-semibold text-stone-100">
+                  Why Stellar
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-stone-400">
+                  ~5s finality, sub-cent fees enabling $1–$10 HTTP 402
+                  micro-payments, and native <strong>USDC via SAC</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex gap-3">
+              <Layers className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+              <div>
+                <p className="text-xs font-semibold text-stone-100">
+                  Multi-Asset SAC Ready
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-stone-400">
+                  Supports both <strong>XLM SAC</strong> and{" "}
+                  <strong>Circle USDC Testnet SAC</strong> today—selectable at
+                  vault creation.
+                </p>
+              </div>
+            </div>
           </div>
         </div>
       </section>

@@ -12,7 +12,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
-import type { OnChainRpcEvent, VaultBundle } from "./types";
+import type { OnChainEventsResponse, VaultBundle } from "./types";
 
 interface AttackFeedback {
   label: string;
@@ -36,11 +36,16 @@ export function OnChainInspector({
   onRefresh: () => Promise<void>;
 }) {
   const { vault, auditLogs, contractInfo, unlockedDays } = bundle;
+  const assetSymbol = vault.assetSymbol ?? "XLM";
+  const feeBps = vault.feeBps ?? contractInfo.defaultFeeBps ?? 100;
+  const treasuryAddress =
+    vault.treasury ?? contractInfo.treasuryAddress ?? "";
 
   const [runningAttack, setRunningAttack] = useState<string | null>(null);
   const [attackResult, setAttackResult] = useState<AttackFeedback | null>(null);
   const [syncingEvents, setSyncingEvents] = useState(false);
-  const [rpcEvents, setRpcEvents] = useState<OnChainRpcEvent[] | null>(null);
+  const [rpcEventsData, setRpcEventsData] =
+    useState<OnChainEventsResponse | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const firstUnclaimedUnlockedDay = (() => {
@@ -146,13 +151,50 @@ export function OnChainInspector({
     }
   }
 
+  async function runFeeCapAttack() {
+    setRunningAttack("feecap");
+    setAttackResult(null);
+    try {
+      const res = await fetch("/api/agent/fee-cap-attack", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vaultId: vault.vaultId }),
+      });
+      const data = await res.json();
+      setAttackResult({
+        label: "Protocol Fee Cap (501 bps > 500 max)",
+        errorCode: data.errorCode ?? 13,
+        errorName: data.errorName ?? "InvalidFeeBps",
+        details:
+          data.rawSimulationError ||
+          data.message ||
+          "Rejected by Soroban MAX_FEE_BPS = 500 ceiling.",
+      });
+      await onRefresh();
+    } catch (err) {
+      setAttackResult({
+        label: "Protocol Fee Cap (501 bps)",
+        errorCode: null,
+        errorName: "RequestError",
+        details: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setRunningAttack(null);
+    }
+  }
+
   async function handleSyncEvents() {
     setSyncingEvents(true);
     try {
       const res = await fetch(`/api/vaults/${vault.vaultId}/events`);
       const data = await res.json();
       if (res.ok && Array.isArray(data.events)) {
-        setRpcEvents(data.events);
+        setRpcEventsData({
+          events: data.events,
+          totalGrossVolume: String(data.totalGrossVolume ?? "0"),
+          totalMerchantPayout: String(data.totalMerchantPayout ?? "0"),
+          totalProtocolRevenue: String(data.totalProtocolRevenue ?? "0"),
+        });
       }
     } finally {
       setSyncingEvents(false);
@@ -179,16 +221,26 @@ export function OnChainInspector({
           {[
             {
               key: "contract",
-              label: "Contract ID",
+              label: "Contract ID (v2)",
               value: contractInfo.contractId,
               href: contractInfo.explorerContractUrl,
             },
             {
               key: "sac",
-              label: "XLM SAC",
-              value: contractInfo.xlmSacId,
-              href: `https://stellar.expert/explorer/testnet/contract/${contractInfo.xlmSacId}`,
+              label: `Asset SAC (${assetSymbol})`,
+              value: vault.token,
+              href: `https://stellar.expert/explorer/testnet/contract/${vault.token}`,
             },
+            ...(treasuryAddress
+              ? [
+                  {
+                    key: "treasury",
+                    label: `Treasury (${feeBps} bps / max 500)`,
+                    value: treasuryAddress,
+                    href: `https://stellar.expert/explorer/testnet/account/${treasuryAddress}`,
+                  },
+                ]
+              : []),
             {
               key: "agent",
               label: "Authorized Agent",
@@ -260,12 +312,12 @@ export function OnChainInspector({
                 "coffee"
               )
             }
-            className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/80 px-3.5 py-2.5 text-left text-xs transition hover:border-rose-500/40 disabled:opacity-45"
+            className="flex items-center justify-between gap-3 rounded-xl border border-stone-800 bg-stone-950/80 px-3.5 py-2.5 text-left text-xs transition hover:border-rose-500/40 disabled:opacity-45"
           >
-            <span className="font-medium text-stone-200">
+            <span className="text-left font-medium text-stone-200">
               1. Open future day
             </span>
-            <span className="font-mono text-[11px] text-rose-300">
+            <span className="shrink-0 text-right font-mono text-[11px] text-rose-300">
               {runningAttack === "locked" ? "Simulating…" : "DayLocked (#5)"}
             </span>
           </button>
@@ -284,12 +336,12 @@ export function OnChainInspector({
                 "luxury"
               )
             }
-            className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/80 px-3.5 py-2.5 text-left text-xs transition hover:border-rose-500/40 disabled:opacity-45"
+            className="flex items-center justify-between gap-3 rounded-xl border border-stone-800 bg-stone-950/80 px-3.5 py-2.5 text-left text-xs transition hover:border-rose-500/40 disabled:opacity-45"
           >
-            <span className="font-medium text-stone-200">
+            <span className="text-left font-medium text-stone-200">
               2. Exceed daily limit (200 XLM)
             </span>
-            <span className="font-mono text-[11px] text-rose-300">
+            <span className="shrink-0 text-right font-mono text-[11px] text-rose-300">
               {runningAttack === "limit"
                 ? "Simulating…"
                 : "ExceedsDailyLimit (#8)"}
@@ -310,12 +362,12 @@ export function OnChainInspector({
                 "shady"
               )
             }
-            className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/80 px-3.5 py-2.5 text-left text-xs transition hover:border-rose-500/40 disabled:opacity-45"
+            className="flex items-center justify-between gap-3 rounded-xl border border-stone-800 bg-stone-950/80 px-3.5 py-2.5 text-left text-xs transition hover:border-rose-500/40 disabled:opacity-45"
           >
-            <span className="font-medium text-stone-200">
+            <span className="text-left font-medium text-stone-200">
               3. Unapproved merchant
             </span>
-            <span className="font-mono text-[11px] text-rose-300">
+            <span className="shrink-0 text-right font-mono text-[11px] text-rose-300">
               {runningAttack === "shady"
                 ? "Simulating…"
                 : "MerchantNotWhitelisted (#10)"}
@@ -334,12 +386,12 @@ export function OnChainInspector({
                 "coffee"
               )
             }
-            className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/80 px-3.5 py-2.5 text-left text-xs transition hover:border-rose-500/40 disabled:opacity-45"
+            className="flex items-center justify-between gap-3 rounded-xl border border-stone-800 bg-stone-950/80 px-3.5 py-2.5 text-left text-xs transition hover:border-rose-500/40 disabled:opacity-45"
           >
-            <span className="font-medium text-stone-200">
+            <span className="text-left font-medium text-stone-200">
               4. Re-claim opened day
             </span>
-            <span className="font-mono text-[11px] text-rose-300">
+            <span className="shrink-0 text-right font-mono text-[11px] text-rose-300">
               {runningAttack === "claimed"
                 ? "Simulating…"
                 : firstClaimedDay === null
@@ -352,17 +404,33 @@ export function OnChainInspector({
             type="button"
             disabled={runningAttack !== null || firstClaimedDay === null}
             onClick={() => void runReplayAttack()}
-            className="flex items-center justify-between rounded-xl border border-stone-800 bg-stone-950/80 px-3.5 py-2.5 text-left text-xs transition hover:border-rose-500/40 disabled:opacity-45"
+            className="flex items-center justify-between gap-3 rounded-xl border border-stone-800 bg-stone-950/80 px-3.5 py-2.5 text-left text-xs transition hover:border-rose-500/40 disabled:opacity-45"
           >
-            <span className="font-medium text-stone-200">
+            <span className="text-left font-medium text-stone-200">
               5. Replay attack (request_id)
             </span>
-            <span className="font-mono text-[11px] text-rose-300">
+            <span className="shrink-0 text-right font-mono text-[11px] text-rose-300">
               {runningAttack === "replay"
                 ? "Testing…"
                 : firstClaimedDay === null
                   ? "Open 1 day first"
                   : "409 / RequestAlreadyUsed (#11)"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={runningAttack !== null}
+            onClick={() => void runFeeCapAttack()}
+            className="flex items-center justify-between gap-3 rounded-xl border border-stone-800 bg-stone-950/80 px-3.5 py-2.5 text-left text-xs transition hover:border-rose-500/40 disabled:opacity-45"
+          >
+            <span className="text-left font-medium text-stone-200">
+              6. Exceed protocol fee cap (501 bps)
+            </span>
+            <span className="shrink-0 text-right font-mono text-[11px] text-rose-300">
+              {runningAttack === "feecap"
+                ? "Simulating…"
+                : "InvalidFeeBps (#13)"}
             </span>
           </button>
         </div>
@@ -410,26 +478,56 @@ export function OnChainInspector({
           </button>
         </div>
 
-        {rpcEvents !== null && (
+        {rpcEventsData !== null && (
           <div className="mt-3 rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-3 text-xs">
             <p className="font-medium text-emerald-200">
               Testnet <code className="font-mono">DayUnlocked</code> Events (
-              {rpcEvents.length}):
+              {rpcEventsData.events.length}):
             </p>
-            {rpcEvents.length === 0 ? (
-              <p className="mt-1 text-[11px] text-stone-400">
+            <div className="mt-2 grid grid-cols-3 gap-2 rounded-xl border border-emerald-500/20 bg-stone-950/70 p-2 text-center">
+              <div>
+                <p className="text-[9px] uppercase tracking-wider text-stone-400">
+                  Gross Volume
+                </p>
+                <p className="font-mono text-[11px] font-semibold text-stone-100">
+                  {rpcEventsData.totalGrossVolume} {assetSymbol}
+                </p>
+              </div>
+              <div>
+                <p className="text-[9px] uppercase tracking-wider text-stone-400">
+                  Merchants
+                </p>
+                <p className="font-mono text-[11px] font-semibold text-emerald-300">
+                  {rpcEventsData.totalMerchantPayout} {assetSymbol}
+                </p>
+              </div>
+              <div>
+                <p className="text-[9px] uppercase tracking-wider text-stone-400">
+                  Protocol Rev
+                </p>
+                <p className="font-mono text-[11px] font-semibold text-amber-300">
+                  {rpcEventsData.totalProtocolRevenue} {assetSymbol}
+                </p>
+              </div>
+            </div>
+            {rpcEventsData.events.length === 0 ? (
+              <p className="mt-2 text-[11px] text-stone-400">
                 No DayUnlocked events emitted for this vault yet.
               </p>
             ) : (
               <ul className="mt-2 space-y-1.5">
-                {rpcEvents.map((ev) => (
+                {rpcEventsData.events.map((ev) => (
                   <li
                     key={ev.id}
                     className="flex items-center justify-between font-mono text-[11px] text-stone-300"
                   >
                     <span>
-                      Day {ev.dayIndex + 1} · {ev.amountXlm} XLM (ledger{" "}
-                      {ev.ledger})
+                      Day {ev.dayIndex + 1} · {ev.grossAmount ?? ev.amountXlm}{" "}
+                      {ev.assetSymbol ?? assetSymbol}
+                      {ev.feeAmount && ev.feeAmount !== "0"
+                        ? ` (fee ${ev.feeAmount})`
+                        : ""}{" "}
+                      · L{ev.ledger}
                     </span>
                     <a
                       href={`https://stellar.expert/explorer/testnet/tx/${ev.txHash}`}

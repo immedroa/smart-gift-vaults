@@ -3,6 +3,9 @@ export interface VaultOnChainState {
   owner: string;
   agent: string;
   token: string;
+  assetSymbol?: "XLM" | "USDC";
+  treasury?: string;
+  feeBps?: number;
   dailyLimitStroops: string;
   dailyLimitXlm: string;
   remainingBalanceStroops: string;
@@ -65,11 +68,27 @@ export interface OnChainRpcEvent {
   txHash: string;
   vaultId: number;
   dayIndex: number;
+  token?: string;
+  assetSymbol?: "XLM" | "USDC";
   merchant: string;
+  treasury?: string;
+  grossAmountStroops?: string;
+  grossAmount?: string;
+  merchantAmountStroops?: string;
+  merchantAmount?: string;
+  feeAmountStroops?: string;
+  feeAmount?: string;
   amountStroops: string;
   amountXlm: string;
   requestIdHex: string;
   remainingBalanceStroops: string;
+}
+
+export interface OnChainEventsResponse {
+  events: OnChainRpcEvent[];
+  totalGrossVolume: string;
+  totalMerchantPayout: string;
+  totalProtocolRevenue: string;
 }
 
 export interface VaultBundle {
@@ -90,6 +109,9 @@ export interface VaultBundle {
     rpcUrl: string;
     contractId: string;
     xlmSacId: string;
+    usdcSacId?: string;
+    treasuryAddress?: string;
+    defaultFeeBps?: number;
     agentPublicKey: string;
     explorerContractUrl: string;
   };

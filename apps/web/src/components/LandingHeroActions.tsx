@@ -4,9 +4,21 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Loader2, Sparkles, Wallet } from "lucide-react";
+import { type VaultProfile } from "@/lib/vaults/profiles";
+
+const PROFILE_PILLS: Array<{
+  id: VaultProfile;
+  label: string;
+  sublabel: string;
+}> = [
+  { id: "gift", label: "Gift Vault", sublabel: "B2C Gifting" },
+  { id: "stipend", label: "Team Stipend", sublabel: "B2B Perks" },
+  { id: "agent", label: "AI Agent Budget", sublabel: "HTTP 402" },
+];
 
 export function LandingHeroActions() {
   const router = useRouter();
+  const [selectedProfile, setSelectedProfile] = useState<VaultProfile>("gift");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -16,6 +28,8 @@ export function LandingHeroActions() {
     try {
       const res = await fetch("/api/demo/create-vault", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vaultProfile: selectedProfile }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -30,6 +44,30 @@ export function LandingHeroActions() {
 
   return (
     <div className="space-y-4">
+      <div className="inline-flex flex-wrap items-center gap-1.5 rounded-2xl border border-stone-800 bg-stone-950/80 p-1.5">
+        {PROFILE_PILLS.map((pill) => {
+          const active = selectedProfile === pill.id;
+          return (
+            <button
+              key={pill.id}
+              type="button"
+              disabled={creating}
+              onClick={() => setSelectedProfile(pill.id)}
+              className={`rounded-xl px-3.5 py-1.5 text-left transition ${
+                active
+                  ? "border border-amber-500/50 bg-amber-500/15 text-amber-200 shadow-sm"
+                  : "border border-transparent text-stone-400 hover:text-stone-200"
+              }`}
+            >
+              <span className="block text-xs font-semibold">{pill.label}</span>
+              <span className="block text-[10px] text-stone-400">
+                {pill.sublabel}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       <div className="flex flex-col gap-3.5 sm:flex-row sm:items-center">
         <button
           type="button"
@@ -40,7 +78,7 @@ export function LandingHeroActions() {
           {creating ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              Deploying live vault on Stellar Testnet (480 XLM)…
+              Deploying live {PROFILE_PILLS.find((p) => p.id === selectedProfile)?.label} on Testnet…
             </>
           ) : (
             <>
