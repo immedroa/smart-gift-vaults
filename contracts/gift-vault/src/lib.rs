@@ -14,8 +14,9 @@ pub use crate::events::{
     DayUnlocked, VaultCreated, VaultPauseUpdated, VaultWithdrawn, WhitelistUpdated,
 };
 pub use crate::types::{
-    DataKey, Vault, INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD, MAX_DAYS, MAX_WHITELIST_LEN,
-    PERSISTENT_BUMP_AMOUNT, PERSISTENT_LIFETIME_THRESHOLD, SECONDS_PER_DAY,
+    DataKey, Vault, BPS_DENOMINATOR, INSTANCE_BUMP_AMOUNT, INSTANCE_LIFETIME_THRESHOLD, MAX_DAYS,
+    MAX_FEE_BPS, MAX_WHITELIST_LEN, PERSISTENT_BUMP_AMOUNT, PERSISTENT_LIFETIME_THRESHOLD,
+    SECONDS_PER_DAY,
 };
 
 fn extend_instance_ttl(env: &Env) {
@@ -43,6 +44,7 @@ pub struct GiftVaultContract;
 
 #[contractimpl]
 impl GiftVaultContract {
+    #[allow(clippy::too_many_arguments)]
     pub fn create_vault(
         env: Env,
         owner: Address,
@@ -53,8 +55,14 @@ impl GiftVaultContract {
         total_days: u32,
         start_timestamp: u64,
         whitelist: Vec<Address>,
+        treasury: Address,
+        fee_bps: u32,
     ) -> Result<u64, VaultError> {
         owner.require_auth();
+
+        if fee_bps > MAX_FEE_BPS {
+            return Err(VaultError::InvalidFeeBps);
+        }
 
         if initial_deposit <= 0
             || daily_limit <= 0
@@ -94,6 +102,8 @@ impl GiftVaultContract {
             claimed_mask: 0,
             whitelist,
             paused: false,
+            treasury: treasury.clone(),
+            fee_bps,
         };
 
         let vault_key = DataKey::Vault(vault_id);
@@ -110,6 +120,8 @@ impl GiftVaultContract {
             daily_limit,
             total_days,
             start_timestamp,
+            treasury,
+            fee_bps,
         }
         .publish(&env);
 
@@ -167,7 +179,16 @@ impl GiftVaultContract {
             return Err(VaultError::RequestAlreadyUsed);
         }
 
-        // Checks-Effects-Interactions: update state before external token transfer
+        let fee_amount = amount
+            .checked_mul(vault.fee_bps as i128)
+            .ok_or(VaultError::ArithmeticOverflow)?
+            .checked_div(BPS_DENOMINATOR)
+            .ok_or(VaultError::ArithmeticOverflow)?;
+        let merchant_amount = amount
+            .checked_sub(fee_amount)
+            .ok_or(VaultError::ArithmeticOverflow)?;
+
+        // Checks-Effects-Interactions: update state before external token transfers
         vault.remaining_balance = vault
             .remaining_balance
             .checked_sub(amount)
@@ -183,14 +204,23 @@ impl GiftVaultContract {
         extend_persistent_ttl(&env, &req_key);
 
         let vault_contract = env.current_contract_address();
-        token::Client::new(&env, &vault.token).transfer(&vault_contract, &merchant, &amount);
+        let token_client = token::Client::new(&env, &vault.token);
+        if merchant_amount > 0 {
+            token_client.transfer(&vault_contract, &merchant, &merchant_amount);
+        }
+        if fee_amount > 0 {
+            token_client.transfer(&vault_contract, &vault.treasury, &fee_amount);
+        }
 
         DayUnlocked {
             vault_id,
             day_index,
             token: vault.token,
             merchant,
-            amount,
+            treasury: vault.treasury,
+            gross_amount: amount,
+            merchant_amount,
+            fee_amount,
             request_id,
             remaining_balance: vault.remaining_balance,
         }

@@ -11,6 +11,8 @@ pub struct VaultCreated {
     pub daily_limit: i128,
     pub total_days: u32,
     pub start_timestamp: u64,
+    pub treasury: Address,
+    pub fee_bps: u32,
 }
 
 #[contractevent]
@@ -21,7 +23,10 @@ pub struct DayUnlocked {
     pub day_index: u32,
     pub token: Address,
     pub merchant: Address,
-    pub amount: i128,
+    pub treasury: Address,
+    pub gross_amount: i128,
+    pub merchant_amount: i128,
+    pub fee_amount: i128,
     pub request_id: BytesN<32>,
     pub remaining_balance: i128,
 }

@@ -3,6 +3,8 @@ use soroban_sdk::{contracttype, Address, BytesN, Vec};
 pub const SECONDS_PER_DAY: u64 = 86_400;
 pub const MAX_DAYS: u32 = 32;
 pub const MAX_WHITELIST_LEN: u32 = 32;
+pub const MAX_FEE_BPS: u32 = 500;
+pub const BPS_DENOMINATOR: i128 = 10_000;
 
 pub const DAY_IN_LEDGERS: u32 = 17_280;
 pub const INSTANCE_LIFETIME_THRESHOLD: u32 = 30 * DAY_IN_LEDGERS;
@@ -31,4 +33,6 @@ pub struct Vault {
     pub claimed_mask: u32,
     pub whitelist: Vec<Address>,
     pub paused: bool,
+    pub treasury: Address,
+    pub fee_bps: u32,
 }

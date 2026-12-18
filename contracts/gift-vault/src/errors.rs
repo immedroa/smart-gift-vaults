@@ -16,4 +16,5 @@ pub enum VaultError {
     MerchantNotWhitelisted = 10,
     RequestAlreadyUsed = 11,
     ArithmeticOverflow = 12,
+    InvalidFeeBps = 13,
 }
