@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { StrKey } from "@stellar/stellar-sdk";
 import {
   type AssetSymbol,
   MAX_FEE_BPS,
@@ -22,7 +23,7 @@ export async function POST(request: NextRequest) {
       feeBps?: number;
     };
 
-    if (!body.ownerAddress || !body.ownerAddress.startsWith("G")) {
+    if (!body.ownerAddress || !StrKey.isValidEd25519PublicKey(body.ownerAddress.trim())) {
       return NextResponse.json(
         { error: "InvalidOwnerAddress", message: "Valid Stellar G... ownerAddress required." },
         { status: 400 }
@@ -60,13 +61,16 @@ export async function POST(request: NextRequest) {
     }
 
     const config = getStellarConfig();
-    const treasury = body.treasury?.trim() || config.treasuryAddress;
-    if (!treasury.startsWith("G")) {
+    if (body.treasury && body.treasury.trim() !== config.treasuryAddress) {
       return NextResponse.json(
-        { error: "InvalidTreasury", message: "Valid Stellar G... treasury address required." },
+        {
+          error: "InvalidTreasury",
+          message: "Vault treasury must match the protocol treasury address.",
+        },
         { status: 400 }
       );
     }
+    const treasury = config.treasuryAddress;
 
     const feeBps =
       body.feeBps !== undefined ? Number(body.feeBps) : config.defaultFeeBps;
@@ -82,8 +86,21 @@ export async function POST(request: NextRequest) {
 
     const whitelist =
       Array.isArray(body.whitelist) && body.whitelist.length > 0
-        ? body.whitelist
+        ? body.whitelist.map((addr) => String(addr).trim())
         : [config.merchantAddresses.coffee, config.merchantAddresses.poem];
+
+    const invalidWhitelistAddr = whitelist.find(
+      (addr) => !StrKey.isValidEd25519PublicKey(addr)
+    );
+    if (invalidWhitelistAddr !== undefined) {
+      return NextResponse.json(
+        {
+          error: "InvalidWhitelistAddress",
+          message: `Invalid Stellar G... address in whitelist: ${invalidWhitelistAddr}`,
+        },
+        { status: 400 }
+      );
+    }
 
     const startTimestamp =
       typeof body.startTimestamp === "number"
@@ -93,7 +110,7 @@ export async function POST(request: NextRequest) {
     const selectedAsset = getAssetBySymbol(assetSymbol);
 
     const prepared = await createVaultOnChain({
-      owner: body.ownerAddress,
+      owner: body.ownerAddress.trim(),
       agent: config.agentPublicKey,
       token: selectedAsset.sacId,
       assetSymbol,

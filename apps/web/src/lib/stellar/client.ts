@@ -197,7 +197,8 @@ function decodeContractEvent(event: xdr.ContractEvent) {
 }
 
 export async function assertUsdcTrustline(
-  accountAddress: string
+  accountAddress: string,
+  roleLabel = "Account"
 ): Promise<void> {
   const res = await fetch(
     `https://horizon-testnet.stellar.org/accounts/${encodeURIComponent(accountAddress)}`,
@@ -205,12 +206,12 @@ export async function assertUsdcTrustline(
   );
   if (res.status === 404) {
     throw new Error(
-      `Account ${accountAddress} is not funded on Stellar Testnet. Fund it via Friendbot and add a USDC trustline (issuer ${USDC_TESTNET_ISSUER}) before creating a USDC vault.`
+      `${roleLabel} (${accountAddress}) is not funded on Stellar Testnet. Fund it via Friendbot and add a USDC trustline (issuer ${USDC_TESTNET_ISSUER}) before creating a USDC vault.`
     );
   }
   if (!res.ok) {
     throw new Error(
-      `Unable to verify USDC trustline on Horizon Testnet (${res.status}).`
+      `Unable to verify USDC trustline for ${roleLabel} (${accountAddress}) on Horizon Testnet (${res.status}).`
     );
   }
   const data = (await res.json()) as {
@@ -226,7 +227,7 @@ export async function assertUsdcTrustline(
   );
   if (!hasTrustline) {
     throw new Error(
-      `Account ${accountAddress} does not have a Testnet USDC trustline (issuer ${USDC_TESTNET_ISSUER}). Add the USDC trustline in your wallet or Stellar Lab, or switch to XLM.`
+      `${roleLabel} (${accountAddress}) does not have a Testnet USDC trustline (issuer ${USDC_TESTNET_ISSUER}). Add the USDC trustline in your wallet or Stellar Lab, or switch to XLM.`
     );
   }
 }
@@ -257,7 +258,19 @@ export async function createVaultOnChain(
     throw new Error(`Unsupported token SAC address: ${token}`);
   }
   if (token === config.usdcSacId) {
-    await assertUsdcTrustline(owner);
+    const accountsToCheck = new Map<string, string>();
+    accountsToCheck.set(owner, "Owner");
+    accountsToCheck.set(treasury, "Treasury");
+    for (const addr of params.whitelist) {
+      if (!accountsToCheck.has(addr)) {
+        accountsToCheck.set(addr, "Whitelisted merchant");
+      }
+    }
+    await Promise.all(
+      Array.from(accountsToCheck.entries()).map(([addr, role]) =>
+        assertUsdcTrustline(addr, role)
+      )
+    );
   }
 
   const sourceAccount = await server.getAccount(owner);
@@ -352,7 +365,7 @@ export async function unlockDayAndPayOnChain(
   // Always simulate first before signing or spending fees
   const sim = await server.simulateTransaction(tx);
   if (rpc.Api.isSimulationError(sim)) {
-    const parsed = parseSorobanError(sim.error);
+    const parsed = parseSorobanError(sim.error, config.contractId);
     return {
       ok: false,
       errorCode: parsed.errorCode,
@@ -732,7 +745,7 @@ export async function getVaultEventsOnChain(
     const health = await server.getHealth();
     const startLedger = Math.max(
       health.oldestLedger,
-      health.latestLedger - 15000
+      health.latestLedger - 45000
     );
     let res = await server.getEvents({
       filters: [filter],
@@ -744,10 +757,10 @@ export async function getVaultEventsOnChain(
     latestLedger = res.latestLedger;
 
     // Soroban RPC getEvents scans at most ~10,000 ledgers per request;
-    // paginate forward via cursor until we reach latestLedger.
+    // paginate forward via cursor until we reach latestLedger (up to 6 pages).
     for (
       let page = 0;
-      page < 3 &&
+      page < 5 &&
       res.cursor &&
       allRawEvents.length < 100 &&
       cursorToLedger(res.cursor) < health.latestLedger;

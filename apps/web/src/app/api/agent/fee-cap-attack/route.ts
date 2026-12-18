@@ -1,9 +1,28 @@
 import { NextRequest, NextResponse } from "next/server";
+import { checkRateLimit } from "@/lib/security/rate-limit";
 import { simulateInvalidFeeAttackOnChain } from "@/lib/stellar";
 import { addAuditLog } from "@/lib/store";
 
 export async function POST(request: NextRequest) {
   try {
+    const rl = checkRateLimit(request, {
+      key: "fee-cap-attack",
+      limit: 20,
+      windowMs: 10 * 60_000,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        {
+          error: "RateLimited",
+          message: `Too many requests. Retry in ${rl.retryAfterSeconds}s.`,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rl.retryAfterSeconds) },
+        }
+      );
+    }
+
     let body: { vaultId?: number } = {};
     try {
       body = (await request.json()) as { vaultId?: number };

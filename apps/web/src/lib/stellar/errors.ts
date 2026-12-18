@@ -20,10 +20,32 @@ export interface ParsedSorobanError {
   rawSimulationError: string;
 }
 
-export function parseSorobanError(rawError: string): ParsedSorobanError {
+export function parseSorobanError(
+  rawError: string,
+  vaultContractId?: string
+): ParsedSorobanError {
   const match = rawError.match(/Error\(Contract,\s*#(\d+)\)/i);
   if (match) {
     const code = Number(match[1]);
+    if (code === 13) {
+      const mentionsTrustlineOrSac =
+        /trustline|missing.*entry.*account|CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA/i.test(
+          rawError
+        );
+      const mentionsOtherContractTransfer =
+        Boolean(vaultContractId) &&
+        !rawError.includes(vaultContractId!) &&
+        /transfer/i.test(rawError);
+
+      if (mentionsTrustlineOrSac || mentionsOtherContractTransfer) {
+        return {
+          errorCode: 13,
+          errorName: "MissingUsdcTrustline",
+          rawSimulationError: `Missing Testnet USDC trustline on owner, merchant, or treasury account. Add a Circle Testnet USDC trustline or use XLM. (${rawError})`,
+        };
+      }
+    }
+
     return {
       errorCode: code,
       errorName: VAULT_ERROR_MAP[code] ?? `UnknownContractError(#${code})`,
